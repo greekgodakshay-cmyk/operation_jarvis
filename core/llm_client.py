@@ -101,9 +101,10 @@ class OllamaLLMClient:
         return text
 
     def extract_json(self, text: str) -> Dict[str, Any]:
-        """Extracts JSON object from markdown code fences or raw string."""
+        """Extracts JSON object from markdown code fences, plan patterns, or raw string."""
         clean = self.extract_clean_content(text)
         
+        # 1. Code fence extraction
         fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", clean, flags=re.DOTALL)
         if fence_match:
             try:
@@ -111,6 +112,43 @@ class OllamaLLMClient:
             except json.JSONDecodeError:
                 pass
 
+        # 2. Targeted plan extraction (from {"reasoning" or {"steps" to end)
+        plan_match = re.search(r'(\{\s*"(?:reasoning|steps)".*\})', clean, flags=re.DOTALL)
+        if plan_match:
+            try:
+                return json.loads(plan_match.group(1))
+            except json.JSONDecodeError:
+                pass
+
+        # 3. Scanning for balanced JSON dictionary (prioritizing execution plans with 'steps', including truncated repair)
+        last_brace = clean.rfind("}")
+        if last_brace != -1:
+            # Pass 1: look specifically for plan dictionary with 'steps'
+            for j in range(len(clean)):
+                if clean[j] == "{":
+                    candidate = clean[j:last_brace + 1]
+                    for suffix in ("", "\n]}", "\n]}}", "}"):
+                        try:
+                            p = json.loads(candidate + suffix)
+                            if isinstance(p, dict) and "steps" in p and isinstance(p["steps"], list) and len(p["steps"]) > 0:
+                                return p
+                        except Exception:
+                            continue
+
+            # Pass 2: any valid dictionary (only if not a plan context)
+            has_plan_markers = '"steps"' in clean or '"reasoning"' in clean
+            if not has_plan_markers:
+                for j in range(len(clean)):
+                    if clean[j] == "{":
+                        candidate = clean[j:last_brace + 1]
+                        try:
+                            p = json.loads(candidate)
+                            if isinstance(p, dict) and len(p) > 0:
+                                return p
+                        except Exception:
+                            continue
+
+        # 4. Standard greedy fallback
         brace_match = re.search(r"(\{.*\})", clean, flags=re.DOTALL)
         if brace_match:
             try:
@@ -156,6 +194,28 @@ class OllamaLLMClient:
         if think is True:
             effective_num_predict += 1024
         
+        # Check if local Bonsai 2-27B is requested
+        if target_model in ["bonsai", "bonsai-2-27b", "bonsai2"]:
+            from core.bonsai_client import bonsai_client
+            # Bonsai produces thinking/reasoning tokens; ensure sufficient completion budget
+            bonsai_tokens = max(effective_num_predict, 2048) if effective_num_predict < 2048 else effective_num_predict
+            res = bonsai_client.chat(
+                messages=messages,
+                tools=tools,
+                format_json=format_json,
+                temperature=temperature if temperature is not None else settings.temperature,
+                max_tokens=bonsai_tokens,
+                max_retries=max_retries
+            )
+            model_router.usage_tracker.record_usage(
+                model_name="bonsai-2-27b",
+                prompt_tokens=res.get("prompt_eval_count", 0),
+                completion_tokens=res.get("eval_count", 0),
+                is_cloud=False,
+                cost_usd=0.0
+            )
+            return res
+
         # Check if cloud model is requested
         is_cloud_request = allow_cloud and ("/" in target_model or "claude" in target_model.lower() or "gemini" in target_model.lower())
         
@@ -212,7 +272,8 @@ class OllamaLLMClient:
             "think": False if think is None else think,
             "options": {
                 "temperature": temperature if temperature is not None else settings.temperature,
-                "num_predict": num_predict if num_predict is not None else settings.max_tokens
+                "num_predict": num_predict if num_predict is not None else settings.max_tokens,
+                "num_ctx": getattr(settings, "context_window", 8192)
             }
         }
         if format_json:

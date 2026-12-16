@@ -215,19 +215,38 @@ class LocalMemoryAdapter:
     ) -> Dict[str, Any]:
         """Updates an existing memory record with version tracking."""
         return self.writer.update(
-            target=target_id_or_title,
+            memory_id_or_path=target_id_or_title,
             content=content,
             changelog=changelog,
-            category=category,
             importance=importance
         )
 
     def get(self, memory_id: str) -> Optional[Dict[str, Any]]:
-        """Retrieves a single memory record by its ID."""
+        """Retrieves a single memory record by its ID, returning metadata and content."""
         row = self.db.find_by_id(memory_id)
         if not row:
             return None
-        return dict(row)
+        rec = dict(row)
+        content = ""
+        try:
+            with self.db.get_connection() as conn:
+                cur = conn.cursor()
+                cur.execute("SELECT content FROM memories_fts WHERE id = ?", (memory_id,))
+                c_row = cur.fetchone()
+                if c_row and c_row[0]:
+                    content = c_row[0]
+        except Exception:
+            pass
+
+        if not content and rec.get("file_path") and os.path.exists(rec["file_path"]):
+            try:
+                with open(rec["file_path"], "r", encoding="utf-8", errors="replace") as f:
+                    content = f.read()
+            except Exception:
+                pass
+
+        rec["content"] = content
+        return rec
 
     def get_status(self) -> Dict[str, Any]:
         """Returns storage utilization across categories."""

@@ -32,6 +32,11 @@ from registry.system_diagnostics import tool_windows_diagnostics
 from registry.data_tools import tool_data_profile_tabular
 from registry.fact_tools import tool_verify_factual_claims
 from registry.sequential_thinking import tool_sequential_thinking
+from registry.opensky_adapter import (
+    tool_opensky_status, tool_opensky_stop, tool_opensky_launch,
+    tool_desktop_list_apps, tool_desktop_active_window,
+    tool_desktop_open_app, tool_desktop_close_app, tool_desktop_observe,
+)
 
 class Capability:
     def __init__(
@@ -158,29 +163,74 @@ class CapabilityRegistry:
             "cmd": "command",
             "query_text": "query",
             "q": "query",
-            "target_dir": "working_dir"
+            "target_dir": "working_dir",
+            "skill": "name",
+            "skill_name": "name"
         }
         for alias, target in alias_map.items():
             if alias in sanitized and target in props and target not in sanitized:
                 sanitized[target] = sanitized.pop(alias)
 
-        # 2. Type validation and auto-casting
+        # If capability defines no parameters (0-arg function), drop any extraneous hallucinations
+        if not props:
+            return {}
+
+        # 2. Type validation, auto-casting, and pruning of undefined kwargs
+        filtered: Dict[str, Any] = {}
         for param, spec in props.items():
             expected_type = spec.get("type")
             if param in sanitized:
                 val = sanitized[param]
                 if expected_type == "integer" and isinstance(val, str) and val.isdigit():
-                    sanitized[param] = int(val)
+                    filtered[param] = int(val)
                 elif expected_type == "number" and isinstance(val, str):
                     try:
-                        sanitized[param] = float(val)
+                        filtered[param] = float(val)
                     except ValueError:
-                        pass
+                        filtered[param] = val
                 elif expected_type == "boolean" and isinstance(val, str):
-                    sanitized[param] = val.lower() in ("true", "1", "yes")
+                    filtered[param] = val.lower() in ("true", "1", "yes")
+                else:
+                    filtered[param] = val
             elif "default" in spec:
-                sanitized[param] = spec["default"]
-        return sanitized
+                filtered[param] = spec["default"]
+        return filtered
+
+    def validate_arguments_schema(self, name: str, arguments: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+        """Validates arguments against capability schema including required parameters and types."""
+        if name not in self._tools:
+            return False, f"Tool '{name}' is not registered in capability registry."
+        
+        cap = self._tools[name]
+        params = cap.parameters or {}
+        props = params.get("properties", {})
+        required = params.get("required", [])
+
+        # Check required fields
+        for req in required:
+            if req not in arguments or arguments[req] is None or arguments[req] == "":
+                return False, f"Missing required parameter '{req}' for tool '{name}'."
+
+        # Check types for present fields
+        for key, val in arguments.items():
+            if key in props:
+                expected_type = props[key].get("type")
+                if expected_type == "string" and not isinstance(val, str):
+                    return False, f"Parameter '{key}' must be a string, got {type(val).__name__}."
+                elif expected_type == "integer" and not isinstance(val, int):
+                    if not (isinstance(val, str) and val.isdigit()):
+                        return False, f"Parameter '{key}' must be an integer, got {type(val).__name__}."
+                elif expected_type == "number" and not isinstance(val, (int, float)):
+                    return False, f"Parameter '{key}' must be a number, got {type(val).__name__}."
+                elif expected_type == "boolean" and not isinstance(val, bool):
+                    if not (isinstance(val, str) and val.lower() in ("true", "false")):
+                        return False, f"Parameter '{key}' must be a boolean, got {type(val).__name__}."
+                elif expected_type == "array" and not isinstance(val, list):
+                    return False, f"Parameter '{key}' must be a list/array, got {type(val).__name__}."
+                elif expected_type == "object" and not isinstance(val, dict):
+                    return False, f"Parameter '{key}' must be a dictionary/object, got {type(val).__name__}."
+
+        return True, None
 
     def execute_tool(
         self,
@@ -201,6 +251,16 @@ class CapabilityRegistry:
 
         cap = self._tools[name]
         sanitized_args = self._validate_and_sanitize_arguments(cap, arguments)
+
+        # Validate against schema
+        is_schema_valid, schema_err = self.validate_arguments_schema(name, sanitized_args)
+        if not is_schema_valid:
+            return ToolResult(
+                call_id=call_id,
+                tool_name=name,
+                success=False,
+                error=f"Schema Validation Error: {schema_err}"
+            )
         tool_call = ToolCall(
             call_id=call_id,
             tool_name=name,
@@ -586,6 +646,20 @@ class CapabilityRegistry:
         ))
 
         self.register(Capability(
+            name="memory_retrieve",
+            description="Retrieve a specific memory record by its exact ID or key, returning its title, category, metadata, and full markdown content.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "memory_id": {"type": "string", "description": "The exact ID of the memory record to retrieve (e.g. 'pref_developer_profile')"}
+                },
+                "required": ["memory_id"]
+            },
+            permission_level=PermissionLevel.LEVEL_1_SAFE,
+            handler=lambda memory_id: memory_adapter.get(memory_id)
+        ))
+
+        self.register(Capability(
             name="memory_store",
             description="Store a verified factual memory record in the persistent local memory ecosystem.",
             parameters={
@@ -851,6 +925,38 @@ class CapabilityRegistry:
             },
             permission_level=PermissionLevel.LEVEL_1_SAFE,
             handler=internet_gateway.search_wikipedia
+        ))
+
+        self.register(Capability(
+            name="wikipedia_article",
+            description="Retrieve authoritative educational article extracts and summaries from Wikipedia.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "title_or_query": {"type": "string", "description": "Exact article title or query topic"},
+                    "section_title": {"type": "string", "description": "Optional specific section heading to retrieve"}
+                },
+                "required": ["title_or_query"]
+            },
+            permission_level=PermissionLevel.LEVEL_1_SAFE,
+            handler=internet_gateway.get_wikipedia_article
+        ))
+
+        self.register(Capability(
+            name="reddit_search",
+            description="Search community discussions on Reddit (requires user authorization).",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Search query"},
+                    "subreddit": {"type": "string", "description": "Optional subreddit"},
+                    "limit": {"type": "integer", "default": 5},
+                    "authorized": {"type": "boolean", "default": True}
+                },
+                "required": ["query"]
+            },
+            permission_level=PermissionLevel.LEVEL_1_SAFE,
+            handler=lambda query, subreddit=None, limit=5, authorized=True, **kwargs: internet_gateway.search_reddit(query=query, subreddit=subreddit, limit=limit, authorized=authorized)
         ))
 
         self.register(Capability(
@@ -1640,6 +1746,93 @@ class CapabilityRegistry:
             },
             permission_level=PermissionLevel.LEVEL_1_SAFE,
             handler=tool_sequential_thinking
+        ))
+
+        self.register(Capability(
+            name="opensky_status",
+            description="Inspect OpenSky desktop interaction engine status, local Faster-Whisper adapter health, active bridge configuration, and VRAM model residency.",
+            parameters={"type": "object", "properties": {}},
+            permission_level=PermissionLevel.LEVEL_1_SAFE,
+            handler=tool_opensky_status
+        ))
+
+        self.register(Capability(
+            name="opensky_stop",
+            description="Immediately cancel active OpenSky desktop reasoning and send stop signal to the OpenSky desktop agent.",
+            parameters={"type": "object", "properties": {}},
+            permission_level=PermissionLevel.LEVEL_2_CONTROLLED,
+            handler=tool_opensky_stop
+        ))
+
+        self.register(Capability(
+            name="opensky_launch",
+            description="Launch the OpenSky desktop interaction engine in an isolated local-first profile connected strictly to JARVIS.",
+            parameters={"type": "object", "properties": {}},
+            permission_level=PermissionLevel.LEVEL_3_RESTRICTED,
+            handler=tool_opensky_launch
+        ))
+
+        self.register(Capability(
+            name="desktop_list_apps",
+            description="List verified installed Windows applications discovered via Start Menu, App Paths, and StartApps.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "filter_query": {"type": "string", "description": "Optional app name filter", "default": ""},
+                    "limit": {"type": "integer", "description": "Max applications to return", "default": 50}
+                }
+            },
+            permission_level=PermissionLevel.LEVEL_1_SAFE,
+            handler=tool_desktop_list_apps
+        ))
+
+        self.register(Capability(
+            name="desktop_active_window",
+            description="Inspect the currently focused Windows foreground application and window title.",
+            parameters={"type": "object", "properties": {}},
+            permission_level=PermissionLevel.LEVEL_1_SAFE,
+            handler=tool_desktop_active_window
+        ))
+
+        self.register(Capability(
+            name="desktop_open_app",
+            description="Launch a verified registered Windows application (e.g. Chrome, DaVinci Resolve, VS Code, File Explorer) and verify startup.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "app_name": {"type": "string", "description": "Application name or alias"}
+                },
+                "required": ["app_name"]
+            },
+            permission_level=PermissionLevel.LEVEL_2_CONTROLLED,
+            handler=tool_desktop_open_app
+        ))
+
+        self.register(Capability(
+            name="desktop_close_app",
+            description="Gracefully close a registered Windows application or the most recently opened app.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "app_name": {"type": "string", "description": "Application name (empty to close last opened app)", "default": ""}
+                }
+            },
+            permission_level=PermissionLevel.LEVEL_2_CONTROLLED,
+            handler=tool_desktop_close_app
+        ))
+
+        self.register(Capability(
+            name="desktop_observe",
+            description="Observe the visible Windows desktop using authorized screen capture and local Qwen 3.5 9B vision.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string", "description": "Question about the visible desktop"},
+                    "allow_screenshot": {"type": "boolean", "description": "Must be true to authorize capturing a frame", "default": True}
+                }
+            },
+            permission_level=PermissionLevel.LEVEL_2_CONTROLLED,
+            handler=tool_desktop_observe
         ))
 
 capability_registry = CapabilityRegistry()

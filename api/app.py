@@ -31,6 +31,15 @@ app = FastAPI(
 from api.mobile_adapter import mobile_router
 app.include_router(mobile_router)
 
+from api.opensky_router import opensky_router
+app.include_router(opensky_router)
+
+from api.voice_router import voice_router
+app.include_router(voice_router)
+
+from api.mcp_router import mcp_router
+app.include_router(mcp_router)
+
 @app.middleware("http")
 async def add_nocache_for_pwa_assets(request, call_next):
     """
@@ -239,38 +248,27 @@ def direct_chat(req: ChatRequest):
 
 @app.post("/api/v1/voice/query")
 def voice_query(req: VoiceQueryRequest):
-    """Voice workstation endpoint compatible with brain_router.py."""
-    if is_action_objective(req.query_text):
-        clean_text = re.sub(r"^/(?:task|execute|exec|do)\s+", "", req.query_text, flags=re.IGNORECASE).strip()
-        task = orchestrator.execute_objective(clean_text)
-        if task.status == TaskStatus.WAITING_FOR_APPROVAL:
-            pending = task_db.get_pending_approvals(task.task_id)
-            appr_reason = pending[0].reason if pending else "Restricted operation"
-            spoken_reply = f"Task {task.task_id} requires human approval: {appr_reason}."
-        elif task.status == TaskStatus.COMPLETED:
-            spoken_reply = f"Task {task.task_id} completed successfully. {task.final_outcome or 'All steps verified on disk.'}"
-        elif task.status == TaskStatus.FAILED:
-            last_err = task.errors[-1] if task.errors else 'Failed verification.'
-            spoken_reply = f"Task {task.task_id} failed: {last_err}"
-        else:
-            spoken_reply = f"Task {task.task_id} is currently in {task.status.value} state."
-
-        return {
-            "ok": True,
-            "brain": "qwen_jarvis_runtime",
-            "reply": spoken_reply,
-            "task_id": task.task_id,
-            "status": task.status.value,
-            "sources": []
-        }
-    else:
-        chat_res = direct_chat(ChatRequest(message=req.query_text, include_memory=True))
-        return {
-            "ok": True,
-            "brain": "qwen_jarvis_runtime",
-            "reply": chat_res["reply"],
-            "sources": chat_res["sources"]
-        }
+    """Unified Voice workstation endpoint compatible with brain_router.py and IntentRouter."""
+    from core.intent_router import intent_router
+    routed = intent_router.route_and_execute(req.query_text, allow_desktop_observation=True)
+    reply = routed.get("reply", "")
+    if req.auto_speak and reply:
+        try:
+            from core.voice_profiles import voice_manager
+            if voice_manager.is_voice_enabled():
+                voice_manager.speak(reply[:450], model_id=routed.get("model") or "qwen", play=True, async_play=True)
+        except Exception:
+            pass
+    return {
+        "ok": routed.get("ok", True),
+        "brain": "qwen_jarvis_runtime",
+        "reply": reply,
+        "intent": routed.get("intent"),
+        "task_state": routed.get("task_state"),
+        "task_id": routed.get("task_id"),
+        "action_result": routed.get("action_result"),
+        "sources": routed.get("sources", []),
+    }
 
 # Weather Endpoint
 @app.get("/api/weather")
@@ -588,6 +586,16 @@ class EmergencyStopRequest(BaseModel):
 def api_emergency_stop(req: EmergencyStopRequest):
     if req.action.lower() == "trigger":
         policy_engine.trigger_emergency_stop()
+        try:
+            from registry.opensky_adapter import tool_opensky_stop
+            tool_opensky_stop()
+        except Exception:
+            pass
+        try:
+            from core.voice_session import voice_session
+            voice_session.stop_session("Emergency stop")
+        except Exception:
+            pass
         return {"ok": True, "emergency_stopped": True, "message": f"Emergency stop triggered: {req.reason}"}
     elif req.action.lower() == "reset":
         policy_engine.reset_emergency_stop()

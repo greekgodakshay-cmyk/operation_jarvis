@@ -14,6 +14,7 @@ class ModelTier(str, enum.Enum):
     LOCAL_QWEN_BATMAN = "local_qwen_batman"
     LOCAL_QWEN_TEXT = "local_qwen_text"
     LOCAL_QWEN = "local_qwen_3.5_9b"
+    LOCAL_BONSAI = "local_bonsai_27b"
     OPENROUTER_CLOUD = "openrouter_cloud"
     ANTIGRAVITY_CLOUD = "antigravity_orchestrator"
 
@@ -75,6 +76,12 @@ class ModelRouter:
         r"\b(technical review|code analysis without execution|explain concept)\b"
     ]
 
+    # Complex multi-step reasoning, formal logic, and architectural coding suited for Bonsai 2-27B
+    BONSAI_INDICATORS = [
+        r"\b(bonsai|27b|ternary)\b",
+        r"\b(complex coding|multi-file patch|complex logic|deep reasoning|formal proof|heavy reasoning)\b"
+    ]
+
     # Tasks that may warrant cloud-tier escalation
     COMPLEX_CLOUD_INDICATORS = [
         r"\b(full architecture|multi-repo|cross-cloud|cloud migration|terraform infrastructure)\b",
@@ -121,6 +128,18 @@ class ModelRouter:
 
         # Check privacy boundary
         has_private_data = self.check_privacy_boundary(cleaned)
+
+        # 0. Check for explicit Bonsai 2-27B request
+        if requested_provider in ["bonsai", "bonsai-2-27b", "bonsai2"] or (prefer_local and any(re.search(pat, lower) for pat in self.BONSAI_INDICATORS)):
+            return RoutingDecision(
+                selected_tier=ModelTier.LOCAL_BONSAI,
+                model_name="bonsai",
+                is_cloud=False,
+                confidence=0.98,
+                reason="Task routed to local Ternary Bonsai 2-27B (PrismML CUDA) for high-capacity agentic reasoning.",
+                task_classification="Deep Agentic Reasoning & Complex Engineering",
+                requires_external_research=needs_research
+            )
 
         # 1. Check for OpenRouter explicit request
         if requested_provider == "openrouter" or (not prefer_local and not self.usage_tracker.is_spending_limit_reached()):

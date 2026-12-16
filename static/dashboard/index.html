@@ -18,6 +18,10 @@
         </div>
       </div>
       <div class="nav-actions">
+        <button id="btnHeaderVoice" class="btn btn-voice-idle btn-sm" onclick="toggleOneTapVoice()">
+          <span id="headerVoiceDot" class="voice-dot"></span>
+          <span id="headerVoiceLabel">VOICE: IDLE</span>
+        </button>
         <div id="systemStatusPill" class="status-pill status-online">
           <span class="status-dot"></span>
           <span id="systemStatusText">ONLINE</span>
@@ -85,6 +89,31 @@
             <div class="stat-header">PERSISTENT SCHEDULES</div>
             <div class="stat-value" id="statSchedCount">-- Active</div>
             <div class="stat-sub">Background Worker Operational</div>
+          </div>
+        </div>
+
+        <!-- One-Tap Voice Control Panel -->
+        <div class="panel-section voice-panel">
+          <div class="section-header">
+            <h2>ONE-TAP VOICE CONTROL (FASTER-WHISPER + KOKORO bm_george)</h2>
+            <div class="voice-meta-badges">
+              <span id="voiceStateBadge" class="badge badge-level-1">IDLE</span>
+              <span id="voiceLatencyBadge" class="text-muted">Latency: --</span>
+            </div>
+          </div>
+          <div class="voice-controls-row">
+            <button id="btnOneTapVoice" class="btn btn-voice-main" onclick="toggleOneTapVoice()">
+              🎙 TAP TO SPEAK
+            </button>
+            <div class="voice-meter-wrap">
+              <div class="voice-meter-track"><div id="voiceLevelBar" class="voice-meter-fill"></div></div>
+              <small id="voiceStatusDetail" class="text-muted">Press once for continuous hands-free voice. Press again to stop.</small>
+            </div>
+          </div>
+          <div id="voiceTranscriptBox" class="voice-feed" style="display: none;">
+            <div><strong>Heard:</strong> <span id="voiceTranscriptText"></span></div>
+            <div style="margin-top: 6px;"><strong>JARVIS:</strong> <span id="voiceReplyText"></span></div>
+            <div style="margin-top: 4px;"><small id="voiceIntentMeta" class="text-muted"></small></div>
           </div>
         </div>
 

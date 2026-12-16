@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # OPERATION JARVIS — Workstation Shutdown Script (JARVIS-STOP.ps1)
 # ==============================================================================
 # Gracefully stops JARVIS backend and unloads Qwen 3.5 9B from VRAM/RAM.
@@ -94,10 +94,13 @@ if ($stoppedOllama) {
 
 # Stop any dedicated Kokoro TTS worker if resident
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match "python" -and ($_.CommandLine -match "kokoro_tts" -or $_.CommandLine -match "operation_jarvis") } |
+    Where-Object { $_.Name -match "python" -and ($_.CommandLine -match "kokoro_tts" -or $_.CommandLine -match "operation_jarvis" -or $_.CommandLine -match "whisper_server\.py") } |
     ForEach-Object {
         try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
     }
+
+# Stop OpenSky Desktop Engine if running
+Get-Process -Name "Opensky" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
 # --- STEP 4: Verification and Clean Status ---
 Write-Host "[4/4] Verifying Resource Release..." -ForegroundColor Cyan

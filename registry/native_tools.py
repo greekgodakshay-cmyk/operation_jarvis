@@ -230,17 +230,18 @@ def tool_search_skills(query: str, limit: int = 5) -> Dict[str, Any]:
         ]
     }
 
-def tool_read_skill(skill_name: str) -> Dict[str, Any]:
+def tool_read_skill(skill_name: str = "", name: str = "", skill: str = "", **kwargs) -> Dict[str, Any]:
+    target = skill_name or name or skill or kwargs.get("skill_name") or kwargs.get("name") or kwargs.get("skill") or ""
     from registry.skill_adapter import skill_registry
-    skill = skill_registry.get_skill(skill_name)
-    if not skill:
-        return {"ok": False, "error": f"Skill '{skill_name}' not found."}
+    s = skill_registry.get_skill(target)
+    if not s:
+        return {"ok": False, "error": f"Skill '{target}' not found."}
     return {
         "ok": True,
-        "name": skill.name,
-        "plugin": skill.source_plugin,
-        "instructions": skill.instructions,
-        "path": str(skill.path)
+        "name": s.name,
+        "plugin": s.source_plugin,
+        "instructions": getattr(s, "instructions", getattr(s, "content", "")),
+        "path": str(s.path)
     }
 
 def tool_get_current_time() -> Dict[str, Any]:

@@ -18,6 +18,14 @@ class ApprovalRequiredError(Exception):
         self.approval_request = approval_request
 
 class PolicyEngine:
+    ALLOWED_WEB_DOMAINS = [
+        "wikipedia.org",
+        "wikimedia.org",
+        "reddit.com",
+        "open-meteo.com",
+        "wttr.in"
+    ]
+
     def __init__(self):
         # In-memory store for approved request IDs
         self._approved_tokens: set = set()
@@ -95,6 +103,20 @@ class PolicyEngine:
         # Redact secrets in arguments for security review
         clean_args = redact_structure(tool_call.arguments)
         level = tool_call.permission_level
+
+        # Web & Internet Domain Allowlist Enforcement
+        url_target = tool_call.arguments.get("url") or tool_call.arguments.get("domain") or tool_call.arguments.get("host")
+        if url_target and isinstance(url_target, str) and ("://" in url_target or "." in url_target):
+            import urllib.parse
+            parsed = urllib.parse.urlparse(url_target if "://" in url_target else f"https://{url_target}")
+            hostname = (parsed.hostname or url_target).lower().strip()
+            if hostname:
+                is_domain_allowed = any(
+                    hostname == allowed or hostname.endswith(f".{allowed}")
+                    for allowed in self.ALLOWED_WEB_DOMAINS
+                )
+                if not is_domain_allowed:
+                    return False, None, f"Domain Access Denied: Host '{hostname}' is not in the approved read-only web allowlist. Permitted domains: Wikipedia (*.wikipedia.org), Reddit (*.reddit.com), Open-Meteo (*.open-meteo.com), wttr.in."
 
         # Level 1 Safe: Always permitted after basic path bounds checking if path is present
         if level == PermissionLevel.LEVEL_1_SAFE:

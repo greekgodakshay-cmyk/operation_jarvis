@@ -3,10 +3,24 @@ Strongly-typed Configuration and Runtime Settings for Operation Jarvis.
 """
 import os
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# Static, persistent model->voice map (read-only at runtime)
+MODEL_VOICE_MAP: Dict[str, str] = {
+    # Qwen family -> JARVIS
+    "qwen": "JARVIS",
+    "qwen3.5:9b": "JARVIS",
+    "qwen-batman:latest": "JARVIS",
+    "qwen-text:latest": "JARVIS",
+    # Bonsai family -> ULTRON
+    "bonsai": "ULTRON",
+    "bonsai-2-27b": "ULTRON",
+    "bonsai2": "ULTRON",
+    "ternary-bonsai-2-27b": "ULTRON",
+}
 
 class JarvisSettings(BaseModel):
     # LLM & Ollama Configuration
@@ -15,7 +29,11 @@ class JarvisSettings(BaseModel):
     fallback_model: str = Field(default="qwen-batman:latest")
     temperature: float = Field(default=0.2)
     max_tokens: int = Field(default=4096)
+    context_window: int = Field(default=8192)
     llm_request_timeout: float = Field(default=120.0)
+
+    # Static model to voice bindings
+    model_voice_map: Dict[str, str] = Field(default_factory=lambda: dict(MODEL_VOICE_MAP))
 
     # Memory Ecosystem Configuration
     memory_root: Path = Field(default=Path(r"C:\Users\Akshay aravind .rv\LOCAL_AI_MEMORY"))

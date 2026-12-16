@@ -446,3 +446,289 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
 }
+
+// ============================================================================
+// One-Tap Continuous Voice Session Controller (Browser Mic + Echo Gating)
+// ============================================================================
+let voiceSessionActive = false;
+let voiceState = "IDLE";
+let voiceMediaStream = null;
+let voiceAudioCtx = null;
+let voiceProcessor = null;
+let voiceSource = null;
+let voiceSamples = [];
+let voiceSpeechDetected = false;
+let voiceSilenceMs = 0;
+let voiceStartMs = 0;
+let voiceTurnLocked = false;
+let voiceAudioPlayer = null;
+const VOICE_TARGET_RATE = 16000;
+
+function updateVoiceUI(state, detailText) {
+  voiceState = state;
+  const headerBtn = document.getElementById("btnHeaderVoice");
+  const headerLabel = document.getElementById("headerVoiceLabel");
+  const mainBtn = document.getElementById("btnOneTapVoice");
+  const badge = document.getElementById("voiceStateBadge");
+  const detail = document.getElementById("voiceStatusDetail");
+
+  if (headerLabel) headerLabel.textContent = `VOICE: ${state}`;
+  if (headerBtn) headerBtn.className = `btn btn-voice-idle btn-sm ${voiceSessionActive ? "active" : ""}`;
+  if (badge) badge.textContent = state;
+  if (detail && detailText) detail.textContent = detailText;
+
+  if (mainBtn) {
+    mainBtn.className = "btn btn-voice-main";
+    if (!voiceSessionActive || state === "IDLE") {
+      mainBtn.textContent = "🎙 TAP TO SPEAK";
+    } else if (state === "LISTENING") {
+      mainBtn.classList.add("listening");
+      mainBtn.textContent = "⏹ LISTENING (TAP TO STOP)";
+    } else if (state === "TRANSCRIBING" || state === "THINKING") {
+      mainBtn.classList.add("thinking");
+      mainBtn.textContent = `⏹ ${state}... (TAP TO STOP)`;
+    } else if (state === "SPEAKING") {
+      mainBtn.classList.add("speaking");
+      mainBtn.textContent = "⏹ SPEAKING... (TAP TO STOP)";
+    } else {
+      mainBtn.textContent = "⏹ STOP VOICE";
+    }
+  }
+}
+
+async function toggleOneTapVoice() {
+  if (voiceSessionActive) {
+    await stopOneTapVoice();
+  } else {
+    await startOneTapVoice();
+  }
+}
+
+async function startOneTapVoice() {
+  try {
+    updateVoiceUI("LISTENING", "Requesting microphone & initializing local Faster-Whisper...");
+    const res = await fetch("/api/v1/voice/session/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "browser" })
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || "Could not start voice session");
+    }
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error("Browser microphone API requires localhost (127.0.0.1) or HTTPS.");
+    }
+
+    voiceMediaStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    });
+    voiceSessionActive = true;
+    startMicCaptureTurn();
+  } catch (err) {
+    voiceSessionActive = false;
+    updateVoiceUI("ERROR", `Voice activation error: ${err.message}`);
+  }
+}
+
+async function stopOneTapVoice() {
+  voiceSessionActive = false;
+  voiceTurnLocked = false;
+  stopMicCaptureNodes();
+  if (voiceMediaStream) {
+    voiceMediaStream.getTracks().forEach(t => t.stop());
+    voiceMediaStream = null;
+  }
+  if (voiceAudioPlayer) {
+    try { voiceAudioPlayer.pause(); } catch {}
+    voiceAudioPlayer = null;
+  }
+  const bar = document.getElementById("voiceLevelBar");
+  if (bar) bar.style.width = "0%";
+  try {
+    await fetch("/api/v1/voice/session/stop", { method: "POST" });
+  } catch {}
+  updateVoiceUI("IDLE", "Voice session stopped. Press once to start speaking again.");
+}
+
+function stopMicCaptureNodes() {
+  if (voiceProcessor) {
+    try { voiceProcessor.disconnect(); } catch {}
+    voiceProcessor = null;
+  }
+  if (voiceSource) {
+    try { voiceSource.disconnect(); } catch {}
+    voiceSource = null;
+  }
+  if (voiceAudioCtx) {
+    try { voiceAudioCtx.close(); } catch {}
+    voiceAudioCtx = null;
+  }
+}
+
+function startMicCaptureTurn() {
+  if (!voiceSessionActive || !voiceMediaStream || voiceTurnLocked) return;
+  stopMicCaptureNodes();
+
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  voiceAudioCtx = new AudioCtx();
+  voiceSource = voiceAudioCtx.createMediaStreamSource(voiceMediaStream);
+  voiceProcessor = voiceAudioCtx.createScriptProcessor(4096, 1, 1);
+
+  voiceSamples = [];
+  voiceSpeechDetected = false;
+  voiceSilenceMs = 0;
+  voiceStartMs = performance.now();
+  const sampleRate = voiceAudioCtx.sampleRate;
+  const chunkMs = (4096 / sampleRate) * 1000;
+
+  updateVoiceUI("LISTENING", "Listening locally... speak naturally.");
+
+  voiceProcessor.onaudioprocess = (ev) => {
+    if (!voiceSessionActive || voiceTurnLocked || voiceState !== "LISTENING") return;
+    const input = ev.inputBuffer.getChannelData(0);
+    voiceSamples.push(new Float32Array(input));
+
+    let sum = 0;
+    for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+    const rms = Math.sqrt(sum / input.length);
+
+    const bar = document.getElementById("voiceLevelBar");
+    if (bar) bar.style.width = `${Math.min(100, Math.round(rms * 650))}%`;
+
+    if (rms > 0.018) {
+      voiceSpeechDetected = true;
+      voiceSilenceMs = 0;
+    } else if (voiceSpeechDetected) {
+      voiceSilenceMs += chunkMs;
+    }
+
+    const elapsedMs = performance.now() - voiceStartMs;
+    if ((voiceSpeechDetected && voiceSilenceMs >= 1150) || elapsedMs >= 12000) {
+      if (!voiceSpeechDetected) {
+        // Reset buffer cleanly on pure silence timeout
+        voiceSamples = [];
+        voiceStartMs = performance.now();
+        return;
+      }
+      submitCapturedVoiceTurn(sampleRate);
+    }
+  };
+
+  const muteGain = voiceAudioCtx.createGain();
+  muteGain.gain.value = 0;
+  voiceSource.connect(voiceProcessor);
+  voiceProcessor.connect(muteGain);
+  muteGain.connect(voiceAudioCtx.destination);
+}
+
+function encodeWav16k(chunks, srcRate) {
+  let totalLen = 0;
+  chunks.forEach(c => totalLen += c.length);
+  const merged = new Float32Array(totalLen);
+  let off = 0;
+  chunks.forEach(c => { merged.set(c, off); off += c.length; });
+
+  const ratio = srcRate / VOICE_TARGET_RATE;
+  const newLen = Math.max(1, Math.round(merged.length / ratio));
+  const pcm = new Int16Array(newLen);
+  for (let i = 0; i < newLen; i++) {
+    const idx = Math.min(merged.length - 1, Math.floor(i * ratio));
+    const s = Math.max(-1, Math.min(1, merged[idx]));
+    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+  }
+
+  const buffer = new ArrayBuffer(44 + pcm.length * 2);
+  const view = new DataView(buffer);
+  const writeStr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + pcm.length * 2, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, VOICE_TARGET_RATE, true);
+  view.setUint32(28, VOICE_TARGET_RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) view.setInt16(44 + i * 2, pcm[i], true);
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+async function submitCapturedVoiceTurn(srcRate) {
+  if (voiceTurnLocked || !voiceSessionActive) return;
+  voiceTurnLocked = true;
+  // Hardware/software echo gate: stop mic processor while transcribing, thinking, and speaking
+  stopMicCaptureNodes();
+  const bar = document.getElementById("voiceLevelBar");
+  if (bar) bar.style.width = "0%";
+
+  updateVoiceUI("THINKING", "Transcribing with Faster-Whisper & executing via JARVIS...");
+  try {
+    const wavBlob = encodeWav16k(voiceSamples, srcRate);
+    const form = new FormData();
+    form.append("file", wavBlob, "utterance.wav");
+    form.append("language", "en");
+    form.append("play_on_host", "false");
+
+    const res = await fetch("/api/v1/voice/session/turn", { method: "POST", body: form });
+    const data = await res.json();
+
+    if (!voiceSessionActive) return;
+    if (data.empty || data.ignored) {
+      voiceTurnLocked = false;
+      startMicCaptureTurn();
+      return;
+    }
+
+    const box = document.getElementById("voiceTranscriptBox");
+    if (box) box.style.display = "block";
+    if (data.transcript) document.getElementById("voiceTranscriptText").textContent = data.transcript;
+    if (data.reply) document.getElementById("voiceReplyText").textContent = data.reply;
+
+    const lat = data.latencies_ms || {};
+    const latBadge = document.getElementById("voiceLatencyBadge");
+    if (latBadge && lat.total_ms) {
+      latBadge.textContent = `STT ${lat.stt_ms || 0}ms | LLM ${lat.llm_ms || 0}ms | TTS ${lat.tts_ms || 0}ms`;
+    }
+    const meta = document.getElementById("voiceIntentMeta");
+    if (meta) meta.textContent = `Intent: ${data.intent || "CONVERSATION"} • State: ${data.task_state || "Verified"}`;
+
+    if (data.stop_session || data.session_active === false) {
+      if (data.audio_url) {
+        const endAudio = new Audio(data.audio_url);
+        endAudio.play().catch(() => {});
+      }
+      await stopOneTapVoice();
+      return;
+    }
+
+    if (data.audio_url) {
+      updateVoiceUI("SPEAKING", "Speaking response via Kokoro (bm_george)...");
+      voiceAudioPlayer = new Audio(data.audio_url);
+      const finishPlayback = async () => {
+        try { await fetch("/api/v1/voice/session/playback_done", { method: "POST" }); } catch {}
+        setTimeout(() => {
+          voiceTurnLocked = false;
+          if (voiceSessionActive) startMicCaptureTurn();
+        }, 250);
+      };
+      voiceAudioPlayer.onended = finishPlayback;
+      voiceAudioPlayer.onerror = finishPlayback;
+      await voiceAudioPlayer.play().catch(finishPlayback);
+    } else {
+      voiceTurnLocked = false;
+      if (voiceSessionActive) startMicCaptureTurn();
+    }
+  } catch (err) {
+    voiceTurnLocked = false;
+    if (voiceSessionActive) {
+      updateVoiceUI("LISTENING", `Recovered from turn error (${err.message}). Listening...`);
+      setTimeout(() => { if (voiceSessionActive) startMicCaptureTurn(); }, 600);
+    }
+  }
+}

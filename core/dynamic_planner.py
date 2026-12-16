@@ -45,7 +45,7 @@ class DynamicPlanner:
     def __init__(self):
         self.llm = llm_client
 
-    def create_plan(self, objective: str) -> TaskPlan:
+    def create_plan(self, objective: str, model: Optional[str] = None) -> TaskPlan:
         # 1. Retrieve relevant memory records
         relevant_memories = []
         try:
@@ -99,7 +99,8 @@ Generate the step-by-step execution plan as strictly valid JSON:
         last_error = None
         for attempt in (1, 2):
             try:
-                res = self.llm.chat(messages, format_json=True, temperature=0.1, num_predict=768)
+                plan_tokens = 2048 if model in ["bonsai", "bonsai-2-27b", "bonsai2"] else 768
+                res = self.llm.chat(messages, model=model, format_json=True, temperature=0.1, num_predict=plan_tokens)
                 content = res.get("content", "")
                 parsed = self.llm.extract_json(content)
                 
