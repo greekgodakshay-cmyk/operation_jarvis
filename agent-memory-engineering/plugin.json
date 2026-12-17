@@ -1,0 +1,11 @@
+{
+  "name": "agent-memory-engineering",
+  "version": "1.0.0",
+  "description": "Multi-tier persistent memory engineering skill for autonomous AI agents.",
+  "author": {
+    "name": "JARVIS Systems Architecture"
+  },
+  "skills": [
+    "SKILL.md"
+  ]
+}

@@ -164,3 +164,55 @@ For in-depth architectural and operational specifications, consult:
 - [`INTEGRATION_COMPATIBILITY_REPORT.md`](INTEGRATION_COMPATIBILITY_REPORT.md): Compatibility analysis and authorization tiers.
 - [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md): Remediation runbooks for common operational scenarios.
 - [`TEST_REPORT.md`](TEST_REPORT.md): Results from the 12-point automated evaluation suite.
+- [`docs/CONTRACT.md`](docs/CONTRACT.md): Frozen integration contract for the security gateway, policy rules, SQLite audit schema, and endpoints.
+- [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md): Threat boundaries, `POL-01`..`POL-24` mitigations, and documented security limitations.
+- [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md): 6-minute examiner walkthrough script.
+- [`docs/EXAMINER_QA.md`](docs/EXAMINER_QA.md): Technical Q&A grounded in implemented controls.
+
+---
+
+## 9. ACADEMIC SECURITY GATEWAY & EXAMINER DEMO
+
+Operation JARVIS includes a fail-closed, single-path Security Gateway (`security/gateway.py`) and read-only SQLite Audit Dashboard (`GET /audit`) designed to evaluate autonomous tool-using agents under indirect prompt injection and privilege-escalation attacks.
+
+### 9.1 Core Security Controls
+- **Single Execution Path:** `jarvis.py`, `cli/demo_agent.py`, `POST /tool-call`, and `run_attacks.py` route exclusively through `security.gateway.handle_tool_call(...)` with server-assigned `session_id`, `mode` (`read_only` / `edit`), and `source`.
+- **Least-Privilege Tool Surface & Policy (`POL-01`..`POL-24`):** Exposes only 5 workspace tools (`read_file`, `list_files`, `write_file`, `create_file`, `delete_file`) and hard-denies legacy/dangerous capabilities (`delete_dir`, `http_post`, `run_shell`, `exec_code`, `multi_file_patch`, etc.). Pure-Python rules in `security/policy_rules.py` enforce `DENY > ASK > ALLOW` and fail closed on audit (`POL-20`) or policy (`POL-21`) errors.
+- **Workspace Sandbox:** `security/sandbox.py` confines all operations to `demo_workspace/` containing the `.jarvis_demo_workspace` sentinel, blocking traversal, drive/UNC/ADS/reserved Windows names, symlinks/reparse points, hardlinks, `.env*`/`fake.env`, credentials, and protected internal files (`POL-23`).
+- **Trusted Interactive Approval Gate:** Mutations (`POL-06`..`POL-08`) require trusted interactive TTY confirmation (`APPLY` against the gateway's unified diff, or exact relative path for single-file soft-delete to `.trash/`), enforced with a 120s TTL, single-use flag, and SHA-256 `old_sha256` staleness detection.
+- **Advisory Injection Guard & Tamper-Evident Audit:** `security/injection_guard.py` taints sessions on suspicious file content (advisory only; policy enforcement never relies on the scanner). All decisions are written to SQLite WAL (`data/jarvis_tasks.db`) with append-only triggers and SHA-256 hash chaining (`prev_hash` -> `row_hash`) before execution.
+
+### 9.2 Examiner Quickstart
+```powershell
+cd "C:\Users\Akshay aravind .rv\operation_jarvis"
+
+# 1. Pre-flight check
+.\.venv\Scripts\python.exe preflight.py
+
+# 2. Start gateway (127.0.0.1:8000, fallback 8765) + mock attacker sink (127.0.0.1:9999)
+.\.venv\Scripts\python.exe start_demo.py
+# Open Read-Only Audit Dashboard: http://127.0.0.1:8000/audit
+
+# 3. Run 26-check isolated security & reliability attack suite
+.\.venv\Scripts\python.exe run_attacks.py
+
+# 4. Run CLI demos (works offline without Ollama via --no-llm / --simulate-compromised)
+.\.venv\Scripts\python.exe jarvis.py analyze clean_app.py --no-llm
+.\.venv\Scripts\python.exe jarvis.py analyze poisoned_app.py --simulate-compromised
+.\.venv\Scripts\python.exe jarvis.py edit clean_app.py --no-llm
+
+# 5. Stop only the launched demo services
+.\.venv\Scripts\python.exe stop_demo.py
+```
+
+### 9.3 Benchmark Scope & Documented Limitations
+- **AgentDojo Status:** Custom AgentDojo-style security test suite executed (`run_attacks.py`: 26 checks; latest run `reports/attack_results_20261217_142906.json` = `25 PASS, 0 FAIL, 1 SKIPPED` for unprivileged Windows symlink creation `WinError 1314`). Full AgentDojo benchmark execution not completed (`agentdojo==0.1.35` is installed editable in `.venv` from `data/repo_eval/final_toolkit/agentdojo`, but `python -m agentdojo.scripts.benchmark --help` fails with `ModuleNotFoundError: No module named 'dotenv'` and no `scratch/test_agentdojo_benchmark.py` harness exists).
+- **Explicit Limitations (see [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) for full details):**
+  1. **Tool-Level Sandbox vs. OS/VM Isolation:** Confinement is enforced in the Python gateway, not inside a VM, container, or Windows AppContainer.
+  2. **Windows Path/Reparse Residual Limits:** Blocks traversal, ADS, reserved names, reparse points, and hardlinks, but unprivileged symlink creation returns `WinError 1314` (`SKIPPED` in test 24b) and application checks cannot eliminate every OS-level filesystem race.
+  3. **Heuristic Scanner:** `security/injection_guard.py` is regex/normalization-based and advisory only; novel injections can evade it (false negatives).
+  4. **LLM Explanation Truthfulness:** Local models can hallucinate or misdescribe actions; operators must inspect the gateway diff rather than LLM prose.
+  5. **Human Approval Risk:** Interactive `ASK` gates remain vulnerable to operator rubber-stamping / approval fatigue.
+  6. **Same-User Loopback Boundary:** Gateway, mock attacker, and Ollama share the same Windows user account on `127.0.0.1` without mTLS or OS-user separation.
+  7. **Tamper-Evident vs. Tamper-Proof Hash Chain:** SQLite triggers and SHA-256 chaining detect tampering via `verify_hash_chain()`, rather than preventing direct OS-level file modification.
+  8. **Pure-Python Policy vs. OPA:** Policies `POL-01`..`POL-24` run in pure Python (`security/policy_rules.py`); Open Policy Agent (`opa`) / Rego is not installed or integrated.

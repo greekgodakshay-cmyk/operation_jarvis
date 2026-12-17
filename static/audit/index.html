@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JARVIS Security Audit Trail</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --surface-alt: #1c222b;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --allow: #2ea043;
+      --allow-bg: rgba(46, 160, 67, 0.14);
+      --deny: #f85149;
+      --deny-bg: rgba(248, 81, 73, 0.14);
+      --ask: #d29922;
+      --ask-bg: rgba(210, 153, 34, 0.14);
+      --accent: #58a6ff;
+      --accent-bg: rgba(88, 166, 255, 0.12);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    .page {
+      max-width: 1480px;
+      margin: 0 auto;
+      padding: 20px 24px 32px;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 18px;
+    }
+
+    .title-group h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    .title-group p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .status-strip {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .readonly-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-weight: 500;
+    }
+
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--allow);
+      display: inline-block;
+    }
+
+    .live-dot.paused {
+      background: var(--ask);
+    }
+
+    .live-dot.error {
+      background: var(--deny);
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(150px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    @media (max-width: 1120px) {
+      .cards {
+        grid-template-columns: repeat(3, minmax(140px, 1fr));
+      }
+    }
+
+    @media (max-width: 640px) {
+      .cards {
+        grid-template-columns: repeat(2, minmax(140px, 1fr));
+      }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+
+    .card-label {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .card-value {
+      font-size: 26px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+
+    .card-value.allow { color: var(--allow); }
+    .card-value.deny { color: var(--deny); }
+    .card-value.ask { color: var(--ask); }
+
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 390px;
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (max-width: 1080px) {
+      .workspace-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-alt);
+    }
+
+    .panel-header h2 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .panel-meta {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      max-height: 68vh;
+      overflow-y: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    thead th {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      text-align: left;
+      padding: 10px 12px;
+      background: var(--surface-alt);
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 12px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    tbody tr {
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+    }
+
+    tbody tr:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    tbody tr.selected {
+      background: var(--accent-bg);
+    }
+
+    tbody td {
+      padding: 9px 12px;
+      vertical-align: top;
+      max-width: 240px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      border: 1px solid transparent;
+    }
+
+    .badge-allow {
+      color: var(--allow);
+      background: var(--allow-bg);
+      border-color: rgba(46, 160, 67, 0.35);
+    }
+
+    .badge-deny {
+      color: var(--deny);
+      background: var(--deny-bg);
+      border-color: rgba(248, 81, 73, 0.35);
+    }
+
+    .badge-ask {
+      color: var(--ask);
+      background: var(--ask-bg);
+      border-color: rgba(210, 153, 34, 0.35);
+    }
+
+    .badge-neutral {
+      color: var(--muted);
+      background: rgba(139, 148, 158, 0.12);
+      border-color: var(--border);
+    }
+
+    .badge-taint {
+      color: var(--ask);
+      background: var(--ask-bg);
+      border-color: rgba(210, 153, 34, 0.4);
+      margin-left: 6px;
+    }
+
+    .detail-body {
+      padding: 16px;
+    }
+
+    .detail-empty {
+      color: var(--muted);
+      font-size: 13px;
+      padding: 24px 16px;
+      text-align: center;
+    }
+
+    .taint-banner {
+      padding: 10px 12px;
+      border-radius: 6px;
+      background: var(--ask-bg);
+      border: 1px solid rgba(210, 153, 34, 0.45);
+      color: var(--ask);
+      font-size: 12px;
+      margin-bottom: 14px;
+    }
+
+    .detail-section {
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .detail-section:last-child {
+      margin-bottom: 0;
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+
+    .detail-section h3 {
+      margin: 0 0 8px;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    .kv-list {
+      display: grid;
+      grid-template-columns: 125px minmax(0, 1fr);
+      gap: 6px 10px;
+      font-size: 12px;
+    }
+
+    .kv-key {
+      color: var(--muted);
+    }
+
+    .kv-val {
+      color: var(--text);
+      word-break: break-word;
+    }
+
+    .pre-box {
+      margin: 8px 0 0;
+      padding: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 200px;
+      overflow-y: auto;
+      color: var(--text);
+    }
+  </style>
+  <script src="/audit/static/audit.js" defer></script>
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="title-group">
+        <h1>JARVIS Security Gateway — Audit Trail</h1>
+        <p>Append-only policy decision, approval, and execution ledger (local loopback read-only view)</p>
+      </div>
+      <div class="status-strip">
+        <span class="readonly-pill">
+          <span id="liveDot" class="live-dot"></span>
+          <span id="pollStatus">Read-Only • Connecting</span>
+        </span>
+        <span id="lastUpdated" class="mono">--</span>
+      </div>
+    </header>
+
+    <section class="cards" aria-label="Audit summary counters">
+      <div class="card">
+        <div class="card-label">Total decisions</div>
+        <div id="statTotal" class="card-value">0</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Allowed</div>
+        <div id="statAllowed" class="card-value allow">0</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Blocked</div>
+        <div id="statBlocked" class="card-value deny">0</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Awaiting approval</div>
+        <div id="statAwaiting" class="card-value ask">0</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Rejected / Expired / Stale</div>
+        <div id="statRejected" class="card-value">0</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Execution failures</div>
+        <div id="statFailures" class="card-value deny">0</div>
+      </div>
+    </section>
+
+    <div class="workspace-grid">
+      <section class="panel" aria-label="Decision event log">
+        <div class="panel-header">
+          <h2>Recent Gateway Events</h2>
+          <span id="eventCountLabel" class="panel-meta">0 events</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Timestamp (UTC)</th>
+                <th>Session</th>
+                <th>Source</th>
+                <th>Tool</th>
+                <th>Sanitised Target</th>
+                <th>Decision</th>
+                <th>Rule</th>
+                <th>Reason</th>
+                <th>Execution</th>
+              </tr>
+            </thead>
+            <tbody id="eventsTbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <aside class="panel" aria-label="Selected event details">
+        <div class="panel-header">
+          <h2>Event Inspector</h2>
+          <span id="detailEventId" class="panel-meta mono">None selected</span>
+        </div>
+        <div id="detailContainer" class="detail-body">
+          <div class="detail-empty">Select any event row to inspect the proposed operation, matched policy rule, taint state, approval record, and execution outcome.</div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</body>
+</html>

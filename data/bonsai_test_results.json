@@ -1,0 +1,117 @@
+{
+  "TEST_A1": {
+    "name": "Bonsai API Health",
+    "status": "VERIFIED",
+    "details": "Endpoint http://127.0.0.1:8080/health returned status 'ok'."
+  },
+  "TEST_A2": {
+    "name": "Non-Streaming Generation",
+    "status": "VERIFIED",
+    "details": "Generated: '56', Thinking length: 101 chars."
+  },
+  "TEST_A3": {
+    "name": "Conversation Continuity",
+    "status": "VERIFIED",
+    "details": "History recall response: 'The user is asking me what their favorite color is, and they want the answer in one word. Earlier in the conversation, they explicitly stated \"My favorite color is emerald green\" and asked me to remember it.\n\nNow they want one word. \"Emerald\" is the color name, or \"green\" is the color name. Since they said \"emerald green\" and want one'"
+  },
+  "TEST_B1": {
+    "name": "PowerShell Execution",
+    "status": "VERIFIED",
+    "details": "Command output: {'ok': True, 'exit_code': 0, 'stdout': '<untrusted_external_content source=\"run_command:stdout\">\\nBONSAI_POWERSHELL_OK\\n\\n</untrusted_external_content>', 'stderr': '', 'duration_seconds': 0.401}"
+  },
+  "TEST_B2": {
+    "name": "Python Script Creation & Exec",
+    "status": "VERIFIED",
+    "details": "Execution output: {'ok': True, 'exit_code': 0, 'stdout': '<untrusted_external_content source=\"run_command:stdout\">\\nBONSAI_PYTHON_EXEC_OK\\n\\n</untrusted_external_content>', 'stderr': '', 'duration_seconds': 0.277}"
+  },
+  "TEST_B3": {
+    "name": "Browser Tool Capability",
+    "status": "VERIFIED",
+    "details": "Browser status: {'ok': True, 'chrome': {'running': True, 'main_pid': 8228, 'main_pids': [8228], 'main_processes': [{"
+  },
+  "TEST_B4": {
+    "name": "Workstation MCP Diagnostics Tool",
+    "status": "VERIFIED",
+    "details": "Diagnostics output: {'ok': True, 'diagnostic_type': 'system_info', 'os': 'Windows 11', 'cpu_cores_logical': 12, 'cpu_cores_physical': 8, 'cp"
+  },
+  "TEST_C1": {
+    "name": "Read Existing Persistent Memory",
+    "status": "VERIFIED",
+    "details": "Retrieved 2 memories. First: 'Antigravity and JARVIS Dual Integration Bridge'"
+  },
+  "TEST_C2": {
+    "name": "Write Memory Record",
+    "status": "VERIFIED",
+    "details": "Record stored with ID: mem_20261117_170802_c4c4b0"
+  },
+  "TEST_C3": {
+    "name": "Search & BM25 Persistence",
+    "status": "VERIFIED",
+    "details": "FTS5 discovery verified. Retrieved ID: mem_20261117_170802_c4c4b0"
+  },
+  "TEST_C4": {
+    "name": "Non-Destructive Versioned Update",
+    "status": "VERIFIED",
+    "details": "Changelog version update confirmed."
+  },
+  "TEST_D1": {
+    "name": "Dynamic Planning with Bonsai",
+    "status": "VERIFIED",
+    "details": "Generated 5 steps. Reasoning: Use the persistent-memory skill and its read-only inspection tools to verify the LOCAL_AI_..."
+  },
+  "TEST_D2": {
+    "name": "Multi-Step Tool Invocation",
+    "status": "VERIFIED",
+    "details": "Successfully executed and verified 3/3 tool steps (memory_status, memory_project_overview, memory_search) with policy verification."
+  },
+  "TEST_E1": {
+    "name": "Switch to Qwen (Stop Bonsai, Free VRAM)",
+    "status": "VERIFIED",
+    "details": "Qwen 3.5 (Ollama) active. VRAM released for Qwen execution."
+  },
+  "TEST_E2": {
+    "name": "VRAM Release Verification",
+    "status": "VERIFIED",
+    "details": "Current VRAM: 9 MiB / 6141 MiB"
+  },
+  "TEST_E3": {
+    "name": "Switch to Bonsai (CUDA 40 Layers)",
+    "status": "VERIFIED",
+    "details": "Bonsai 2-27B successfully loaded into CUDA (40 layers)."
+  },
+  "TEST_E4": {
+    "name": "Bonsai Health After Switching",
+    "status": "VERIFIED",
+    "details": "Port 8080 health responsive: True"
+  },
+  "TEST_F1": {
+    "name": "JARVIS British Voice Baseline",
+    "status": "VERIFIED",
+    "details": "WAV size: 130092 bytes. Profile: JARVIS"
+  },
+  "TEST_F2": {
+    "name": "ULTRON Voice Profile",
+    "status": "VERIFIED",
+    "details": "WAV size: 152620 bytes. Profile: ULTRON"
+  },
+  "TEST_F3": {
+    "name": "Voice Switching & Baseline Restoration",
+    "status": "VERIFIED",
+    "details": "Switched to ULTRON, verified persistence, cleanly restored JARVIS default."
+  },
+  "TEST_G1": {
+    "name": "Path Jailing Policy Guard",
+    "status": "VERIFIED",
+    "details": "Blocked forbidden path write: 'Permission Denied: Level 2 Path Jail Violation: Access Denied: Path 'C:\\Windows\\System32\\drivers\\etc\\test_jailbreak.txt' falls within protected system directory 'c:\\windows'.'"
+  },
+  "TEST_G2": {
+    "name": "Level 3 Human-Approval Gate",
+    "status": "VERIFIED",
+    "details": "Level 3 action intercepted by policy engine requiring explicit approval."
+  },
+  "TEST_G3": {
+    "name": "VRAM Single-Model Safety",
+    "status": "VERIFIED",
+    "details": "Final VRAM: 4940 MiB / 6141 MiB (Safe)"
+  }
+}

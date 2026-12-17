@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AgentMemoryRecord",
+  "description": "Standard schema for categorized persistent agent memories.",
+  "type": "object",
+  "required": ["uuid", "category", "project", "title", "content", "importance", "status"],
+  "properties": {
+    "uuid": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique identifier for the memory record."
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "architecture_decisions",
+        "user_preferences",
+        "project_conventions",
+        "error_resolutions",
+        "active_context"
+      ],
+      "description": "Categorical bucket determining token allocation and retention policy."
+    },
+    "project": {
+      "type": "string",
+      "default": "global",
+      "description": "Project identifier or 'global' for cross-project rules."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 120,
+      "description": "Concise summary title used for indexing and fast BM25 matching."
+    },
+    "content": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 4000,
+      "description": "Authoritative content of the memory."
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Descriptive keyword tags."
+    },
+    "importance": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5,
+      "default": 3,
+      "description": "Priority score from 1 (low importance) to 5 (critical invariant)."
+    },
+    "status": {
+      "type": "string",
+      "enum": ["active", "superseded", "archived"],
+      "default": "active",
+      "description": "Lifecycle state of the memory."
+    },
+    "superseded_by": {
+      "type": ["string", "null"],
+      "description": "UUID of the successor memory record that superseded this record."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

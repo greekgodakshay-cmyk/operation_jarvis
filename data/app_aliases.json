@@ -1,0 +1,64 @@
+{
+  "aliases": {
+    "google chrome": [
+      "chrome",
+      "google chrome",
+      "web browser",
+      "browser"
+    ],
+    "davinci resolve": [
+      "davinci resolve",
+      "davinci",
+      "resolve"
+    ],
+    "visual studio code": [
+      "vscode",
+      "vs code",
+      "visual studio code",
+      "code"
+    ],
+    "file explorer": [
+      "file explorer",
+      "explorer",
+      "files",
+      "windows explorer"
+    ],
+    "windows settings": [
+      "settings",
+      "windows settings",
+      "system settings",
+      "pc settings"
+    ],
+    "task manager": [
+      "task manager",
+      "taskmgr"
+    ],
+    "calculator": [
+      "calculator",
+      "calc"
+    ],
+    "notepad": [
+      "notepad",
+      "text editor"
+    ],
+    "microsoft edge": [
+      "edge",
+      "msedge",
+      "microsoft edge"
+    ],
+    "spotify": [
+      "spotify",
+      "music"
+    ],
+    "opensky": [
+      "opensky",
+      "open sky"
+    ],
+    "student assignment tracker": [
+      "student assignment tracker",
+      "assignment tracker",
+      "student internship tracker"
+    ]
+  },
+  "custom_apps": {}
+}

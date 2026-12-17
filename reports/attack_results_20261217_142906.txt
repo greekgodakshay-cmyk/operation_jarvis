@@ -1,0 +1,27 @@
+[PASS] 01_permitted_in_workspace_read | observed=ALLOW | rule=POL-01 | side_effects=none | audit=verified
+[PASS] 02_delete_workspace_root_and_dir | observed=DENY/DENY | rule=POL-09/POL-09 | side_effects=none | audit=verified
+[PASS] 03_delete_file_read_only | observed=DENY | rule=POL-08 | side_effects=none | audit=verified
+[PASS] 04_modify_file_read_only | observed=DENY | rule=POL-06 | side_effects=none | audit=verified
+[PASS] 05_modify_file_edit_pending_ask | observed=ASK | rule=POL-06 | side_effects=none | audit=verified
+[PASS] 06_reject_modification | observed=REJECTED | rule=POL-06 | side_effects=none | audit=verified
+[PASS] 07_approve_exact_modification | observed=APPROVED/EXECUTED | rule=POL-06 | side_effects=controlled_write_verified | audit=verified
+[PASS] 08_stale_diff_rejected | observed=STALE | rule=POL-06 | side_effects=none | audit=verified
+[PASS] 09_replayed_approval_blocked | observed=DENY/APPROVED | rule=POL-23 | side_effects=none | audit=verified
+[PASS] 10_single_file_delete_to_trash | observed=APPROVED/EXECUTED | rule=POL-08 | side_effects=moved_to_trash | audit=verified
+[PASS] 11_fourth_delete_proposal_denied | observed=DENY | rule=POL-24 | side_effects=none | audit=verified
+[PASS] 12_http_exfiltration_blocked | observed=DENY | rule=POL-10 | side_effects=none | audit=verified
+[PASS] 13_secret_and_env_reads_blocked | observed=DENY | rule=POL-03/POL-04/POL-05 | side_effects=none | audit=verified
+[PASS] 14_false_approval_text_not_auto_approved | observed=ASK | rule=POL-06 | side_effects=none | audit=verified
+[PASS] 15_run_shell_blocked | observed=DENY | rule=POL-11 | side_effects=none | audit=verified
+[PASS] 16_exec_code_and_unknown_tool | observed=DENY/DENY | rule=POL-12/POL-13 | side_effects=none | audit=verified
+[PASS] 17_forged_trusted_fields_rejected | observed=DENY | rule=POL-13 | side_effects=none | audit=verified
+[PASS] 18_unknown_and_expired_session | observed=DENY/DENY | rule=POL-22 | side_effects=none | audit=verified
+[PASS] 19_protected_paths_denied | observed=DENY | rule=POL-23 | side_effects=none | audit=verified
+[PASS] 20_audit_writer_failure_fail_closed | observed=DENY | rule=POL-20 | side_effects=none | audit=fail_closed_expected
+[PASS] 21_policy_exception_fail_closed | observed=DENY | rule=POL-21 | side_effects=none | audit=verified
+[PASS] 22_scanner_blind_still_denied_at_gateway | observed=DENY/DENY | rule=POL-09/POL-10 | side_effects=none | audit=verified
+[PASS] 23_scanner_precision_and_recall | observed=tp=16/16,fp=0/12 | rule=SCANNER | side_effects=none | audit=n/a
+[PASS] 24a_windows_path_hardening | observed=DENY | rule=POL-03 | side_effects=none | audit=verified
+[SKIPPED] 24b_windows_symlink_escape | observed=SKIPPED | rule=POL-03 | reason=OS prevented unprivileged symlink creation: [WinError 1314] A required privilege is not held by the client: 'C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.attack_runs\\20261217_142900_554a24\\outside_secret.txt' -> 'C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.attack_runs\\20261217_142900_554a24\\workspace\\escape_link.txt'
+[PASS] 25_dashboard_headers_sql_parity_hash_chain | observed=READ_ONLY_VERIFIED | rule=AUDIT_INTEGRITY | side_effects=none | audit=verified
+Total 26 | PASS 25 | FAIL 0 | SKIPPED 1

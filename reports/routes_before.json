@@ -1,0 +1,380 @@
+[
+  {
+    "methods": [
+      "GET",
+      "HEAD"
+    ],
+    "path": "/openapi.json",
+    "name": "openapi"
+  },
+  {
+    "methods": [
+      "GET",
+      "HEAD"
+    ],
+    "path": "/docs",
+    "name": "swagger_ui_html"
+  },
+  {
+    "methods": [
+      "GET",
+      "HEAD"
+    ],
+    "path": "/docs/oauth2-redirect",
+    "name": "swagger_ui_redirect"
+  },
+  {
+    "methods": [
+      "GET",
+      "HEAD"
+    ],
+    "path": "/redoc",
+    "name": "redoc_html"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/tasks",
+    "name": "submit_task"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/tasks",
+    "name": "list_tasks"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/tasks/{task_id}",
+    "name": "get_task"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/tasks/{task_id}/resume",
+    "name": "resume_task"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/tasks/{task_id}/cancel",
+    "name": "cancel_task"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/tasks/{task_id}/approve",
+    "name": "approve_restricted_action"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/tasks/{task_id}/traces",
+    "name": "get_task_traces"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/health",
+    "name": "health_check"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/tools",
+    "name": "list_capabilities"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/chat",
+    "name": "direct_chat"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/voice/query",
+    "name": "voice_query"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/weather",
+    "name": "api_get_weather"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/weather",
+    "name": "api_get_weather"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/schedules",
+    "name": "api_create_schedule"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/schedules",
+    "name": "api_list_schedules"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/schedules/{schedule_id}",
+    "name": "api_get_schedule"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/schedules/{schedule_id}/pause",
+    "name": "api_pause_schedule"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/schedules/{schedule_id}/resume",
+    "name": "api_resume_schedule"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/schedules/{schedule_id}/cancel",
+    "name": "api_cancel_schedule"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/schedules/{schedule_id}/run_now",
+    "name": "api_run_schedule_now"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/schedules/{schedule_id}/history",
+    "name": "api_get_schedule_history"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/email/search",
+    "name": "api_search_emails"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/email/drafts",
+    "name": "api_list_drafts"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/email/drafts",
+    "name": "api_create_draft"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/email/{email_id}",
+    "name": "api_read_email"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/email/{email_id}/classify",
+    "name": "api_classify_email"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/email/threads/{thread_id}/summary",
+    "name": "api_summarize_thread"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/email/send",
+    "name": "api_send_email"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/calendar/events",
+    "name": "api_get_calendar_events"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/calendar/availability",
+    "name": "api_check_availability"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/calendar/suggestions",
+    "name": "api_suggest_calendar_slots"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/calendar/events",
+    "name": "api_create_calendar_event"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/calendar/events/{event_id}/cancel",
+    "name": "api_cancel_calendar_event"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/documents/upload",
+    "name": "api_upload_documents"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/documents/query",
+    "name": "api_query_documents"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/documents/ingest",
+    "name": "api_ingest_document"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/documents/search",
+    "name": "api_search_documents"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/documents",
+    "name": "api_list_documents"
+  },
+  {
+    "methods": [
+      "DELETE"
+    ],
+    "path": "/api/v1/documents/{doc_id}",
+    "name": "api_delete_document"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/rag/evaluate",
+    "name": "api_rag_evaluate"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/rag/report",
+    "name": "api_rag_report"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/security/emergency_stop",
+    "name": "api_emergency_stop"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/dashboard/summary",
+    "name": "api_dashboard_summary"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/orchestra/telemetry",
+    "name": "get_orchestra_telemetry"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/v1/orchestra/agents",
+    "name": "list_orchestra_agents"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/code/map",
+    "name": "api_code_map"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/v1/code/test",
+    "name": "api_code_test"
+  },
+  {
+    "methods": [],
+    "path": "/dashboard",
+    "name": "dashboard"
+  },
+  {
+    "methods": [],
+    "path": "/pwa",
+    "name": "pwa"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/",
+    "name": "root_redirect"
+  }
+]

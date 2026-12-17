@@ -1,0 +1,51 @@
+{
+  "timestamp": "20261217_195000",
+  "root": "C:\\Users\\Akshay aravind .rv\\operation_jarvis",
+  "files": [
+    {
+      "relative_path": "api/app.py",
+      "backup_path": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.jarvis_backup\\20261217_195000\\api\\app.py",
+      "size_bytes": 31396
+    },
+    {
+      "relative_path": "security/path_jail.py",
+      "backup_path": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.jarvis_backup\\20261217_195000\\security\\path_jail.py",
+      "size_bytes": 2576
+    },
+    {
+      "relative_path": "security/policy_engine.py",
+      "backup_path": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.jarvis_backup\\20261217_195000\\security\\policy_engine.py",
+      "size_bytes": 7818
+    },
+    {
+      "relative_path": "security/injection_guard.py",
+      "backup_path": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.jarvis_backup\\20261217_195000\\security\\injection_guard.py",
+      "size_bytes": 2294
+    },
+    {
+      "relative_path": "registry/capability_registry.py",
+      "backup_path": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.jarvis_backup\\20261217_195000\\registry\\capability_registry.py",
+      "size_bytes": 84902
+    },
+    {
+      "relative_path": "core/code_engine.py",
+      "backup_path": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.jarvis_backup\\20261217_195000\\core\\code_engine.py",
+      "size_bytes": 12312
+    },
+    {
+      "relative_path": "core/llm_client.py",
+      "backup_path": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.jarvis_backup\\20261217_195000\\core\\llm_client.py",
+      "size_bytes": 20021
+    },
+    {
+      "relative_path": "cli/jarvis_cli.py",
+      "backup_path": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.jarvis_backup\\20261217_195000\\cli\\jarvis_cli.py",
+      "size_bytes": 23577
+    },
+    {
+      "relative_path": "storage/task_db.py",
+      "backup_path": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.jarvis_backup\\20261217_195000\\storage\\task_db.py",
+      "size_bytes": 13413
+    }
+  ]
+}

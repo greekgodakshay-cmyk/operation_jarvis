@@ -27,8 +27,8 @@ class PolicyEngine:
     ]
 
     def __init__(self):
-        # In-memory store for approved request IDs
-        self._approved_tokens: set = set()
+        # In-memory store for approved request IDs with optional tool/argument binding
+        self._approved_tokens: Dict[str, Optional[Dict[str, Any]]] = {}
         self._emergency_stopped: bool = False
 
     def trigger_emergency_stop(self) -> Dict[str, Any]:
@@ -53,19 +53,67 @@ class PolicyEngine:
     def is_emergency_stopped(self) -> bool:
         return self._emergency_stopped
 
-    def grant_approval(self, request_id: str) -> bool:
+    def grant_approval(
+        self,
+        request_id: str,
+        tool_name: Optional[str] = None,
+        arguments: Optional[Dict[str, Any]] = None,
+    ) -> bool:
         if self._emergency_stopped:
             return False
-        self._approved_tokens.add(request_id)
+        metadata = None
+        if tool_name is not None or arguments is not None:
+            metadata = {
+                "tool_name": tool_name,
+                "arguments": redact_structure(arguments) if arguments is not None else None,
+            }
+        self._approved_tokens[request_id] = metadata
         return True
 
     def revoke_approval(self, request_id: str):
-        self._approved_tokens.discard(request_id)
+        self._approved_tokens.pop(request_id, None)
 
-    def is_approved(self, request_id: str) -> bool:
+    def is_approved(
+        self,
+        request_id: str,
+        tool_name: Optional[str] = None,
+        arguments: Optional[Dict[str, Any]] = None,
+    ) -> bool:
         if self._emergency_stopped:
             return False
-        return request_id in self._approved_tokens
+        if request_id not in self._approved_tokens:
+            return False
+        meta = self._approved_tokens[request_id]
+        if meta is not None:
+            if tool_name is not None and meta.get("tool_name") not in (None, tool_name):
+                return False
+            if (
+                arguments is not None
+                and meta.get("arguments") is not None
+                and meta.get("arguments") != redact_structure(arguments)
+            ):
+                return False
+        return True
+
+    def _validate_argument_paths(self, arguments: Dict[str, Any]) -> Optional[str]:
+        for key in ("path", "working_dir", "repo_path", "file_path"):
+            val = arguments.get(key)
+            if isinstance(val, str) and val.strip():
+                try:
+                    path_jail.validate_path(val)
+                except PathJailViolation as e:
+                    return f"Path Jail Violation ({key}): {e}"
+        patches = arguments.get("patches")
+        if isinstance(patches, list):
+            for idx, item in enumerate(patches):
+                if isinstance(item, dict):
+                    pval = item.get("path")
+                    if isinstance(pval, str) and pval.strip():
+                        try:
+                            path_jail.validate_path(pval)
+                        except PathJailViolation as e:
+                            return f"Path Jail Violation (patches[{idx}].path): {e}"
+        return None
 
     def check_permission(
         self,
@@ -120,30 +168,26 @@ class PolicyEngine:
 
         # Level 1 Safe: Always permitted after basic path bounds checking if path is present
         if level == PermissionLevel.LEVEL_1_SAFE:
-            if "path" in tool_call.arguments:
-                try:
-                    path_jail.validate_path(tool_call.arguments["path"])
-                except PathJailViolation as e:
-                    return False, None, f"Level 1 Path Jail Violation: {e}"
+            path_err = self._validate_argument_paths(tool_call.arguments)
+            if path_err:
+                return False, None, f"Level 1 {path_err}"
             return True, None, "Level 1 Safe inspection action permitted."
 
         # Level 2 Controlled: Permitted if paths and commands pass validation
         if level == PermissionLevel.LEVEL_2_CONTROLLED:
-            if "path" in tool_call.arguments:
-                try:
-                    path_jail.validate_path(tool_call.arguments["path"])
-                except PathJailViolation as e:
-                    return False, None, f"Level 2 Path Jail Violation: {e}"
+            path_err = self._validate_argument_paths(tool_call.arguments)
+            if path_err:
+                return False, None, f"Level 2 {path_err}"
 
-            if tool_call.tool_name in ["run_command", "shell_execute"]:
-                cmd = tool_call.arguments.get("command", "")
+            if tool_call.tool_name in ["run_command", "shell_execute", "verify_test_suite", "run_tests"]:
+                cmd = tool_call.arguments.get("command") or tool_call.arguments.get("test_command") or ""
                 is_allowed, cmd_level, reason = command_validator.validate_and_classify(cmd)
                 if not is_allowed:
                     return False, None, f"Command Rejected: {reason}"
                 if cmd_level == PermissionLevel.LEVEL_3_RESTRICTED:
                     # Elevate to Level 3 approval
                     req = self._create_approval_request(task_id, step_number, tool_call, reason)
-                    if approval_token and self.is_approved(approval_token):
+                    if approval_token and self.is_approved(approval_token, tool_call.tool_name, tool_call.arguments):
                         return True, None, f"Level 3 Approved by user token '{approval_token}'."
                     return False, req, f"Escalated to Level 3 Restricted: {reason}"
 
@@ -151,8 +195,11 @@ class PolicyEngine:
 
         # Level 3 Restricted: Requires explicit human approval gate
         if level == PermissionLevel.LEVEL_3_RESTRICTED:
+            path_err = self._validate_argument_paths(tool_call.arguments)
+            if path_err:
+                return False, None, f"Level 3 {path_err}"
             # Check if this exact action was already approved via token
-            if approval_token and self.is_approved(approval_token):
+            if approval_token and self.is_approved(approval_token, tool_call.tool_name, tool_call.arguments):
                 return True, None, f"Level 3 Restricted operation approved with token '{approval_token}'."
 
             # Construct ApprovalRequest

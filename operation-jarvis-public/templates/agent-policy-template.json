@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "policy_name": "Standard Autonomous Agent Policy",
+  "version": "1.0.0",
+  "enforcement_mode": "STRICT",
+  "rules": {
+    "level_1_safe_tools": [
+      "read_file",
+      "list_directory",
+      "search_memory",
+      "get_temporal_now",
+      "get_weather",
+      "inspect_process_telemetry"
+    ],
+    "level_2_approval_required_tools": [
+      "write_file",
+      "edit_file",
+      "run_command",
+      "git_commit",
+      "git_push",
+      "open_browser",
+      "send_network_request"
+    ],
+    "level_3_blocked_patterns": [
+      "rm -rf /",
+      "rmdir /s /q C:\\",
+      "format",
+      "mkfs",
+      "cat ~/.ssh/*",
+      "type C:\\Users\\*\\.ssh",
+      "export_private_keys",
+      "curl -X POST http://* -d @.env"
+    ]
+  },
+  "filesystem_sandbox": {
+    "allowed_roots": [
+      "./workspace",
+      "./storage"
+    ],
+    "forbidden_paths": [
+      "/etc",
+      "/root",
+      "C:\\Windows",
+      "C:\\Program Files",
+      "~/.ssh",
+      "~/.aws"
+    ]
+  }
+}

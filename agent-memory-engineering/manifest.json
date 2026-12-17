@@ -1,0 +1,54 @@
+{
+  "$schema": "https://agensi.io/schemas/skill-manifest-v1.json",
+  "id": "agent-memory-engineering",
+  "name": "Agent Memory Engineering",
+  "version": "1.0.0",
+  "description": "Multi-tier persistent memory, hybrid FTS5 and vector retrieval, category budget management, and semantic deduplication for AI coding agents.",
+  "author": {
+    "name": "JARVIS Systems Architecture",
+    "url": "https://github.com/operation-jarvis"
+  },
+  "license": "Commercial / Custom",
+  "marketplace": {
+    "platform": "Agensi.io",
+    "category": "agent-architecture",
+    "tags": [
+      "memory",
+      "sqlite-fts5",
+      "retrieval",
+      "context-engineering",
+      "claude-code",
+      "cursor",
+      "copilot",
+      "agents"
+    ],
+    "pricing": {
+      "type": "one_time",
+      "currency": "USD",
+      "suggested_price": 29.00
+    }
+  },
+  "entrypoint": "SKILL.md",
+  "compatibility": {
+    "claude_code": ">=1.0.0",
+    "cursor": ">=0.40.0",
+    "github_copilot": ">=1.0.0",
+    "antigravity": ">=2.0.0",
+    "langchain": ">=0.1.0",
+    "llama_index": ">=0.10.0"
+  },
+  "dependencies": {
+    "python": ">=3.9",
+    "sqlite3": "builtin (FTS5 enabled)"
+  },
+  "permissions": {
+    "filesystem": "read_write_local_store_only",
+    "network": "none",
+    "external_secrets": "none"
+  },
+  "documentation": {
+    "readme": "README.md",
+    "changelog": "CHANGELOG.md",
+    "license": "LICENSE"
+  }
+}

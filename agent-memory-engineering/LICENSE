@@ -1,0 +1,30 @@
+COMMERCIAL END USER LICENSE AGREEMENT (EULA)
+PACKAGE: AGENT MEMORY ENGINEERING SKILL
+VERSION: 1.0.0
+
+IMPORTANT — READ CAREFULLY:
+This End User License Agreement ("Agreement") is a legal agreement between You (either an individual or a single entity, "Licensee") and the Licensor ("Author / Operation JARVIS Systems Architecture") for the Agent Memory Engineering skill package, including associated digital files, schemas, documentation, and prompt assets ("Software").
+
+1. GRANT OF LICENSE
+Subject to the terms and conditions of this Agreement, Licensor grants Licensee a perpetual, worldwide, non-exclusive, non-transferable license to:
+(a) Install and execute the Software within Licensee's personal or internal business development environments, IDEs, and agent runtimes.
+(b) Adapt, customize, and configure schemas, references, and configuration templates solely for internal use in Licensee's own autonomous agent implementations.
+(c) Distribute compiled application outputs or software products developed with the assistance of the Software, provided the Software itself is not exposed as a standalone product.
+
+2. RESTRICTIONS
+Licensee shall NOT:
+(a) Sell, resell, rent, lease, sublicense, distribute, publish, or publicly host the raw Software files, prompt templates, or skill documentation on any public marketplace, repository, forum, or digital asset store.
+(b) Remove, obscure, or alter any copyright notices, proprietary markings, or attribution labels contained within the Software.
+(c) Use the Software to train, fine-tune, or bootstrap competing commercial AI skill marketplace offerings without express written authorization.
+
+3. INTELLECTUAL PROPERTY RIGHTS
+All title, ownership rights, copyrights, and intellectual property rights in and to the Software (including but not limited to prompt architecture, multi-tier memory state machines, schema definitions, and documentation) remain the sole property of Licensor.
+
+4. DISCLAIMER OF WARRANTIES
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. IN NO EVENT SHALL LICENSOR BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE USE OF THE SOFTWARE.
+
+5. TERMINATION
+This Agreement is effective until terminated. Any violation of the restrictions set forth in Section 2 shall automatically terminate Licensee's rights under this Agreement without notice from Licensor. Upon termination, Licensee shall immediately destroy all copies of the Software in its possession.
+
+6. GOVERNING LAW
+This Agreement shall be governed by and construed in accordance with the laws applicable to digital software transactions on authorized marketplace platforms (including Agensi.io).

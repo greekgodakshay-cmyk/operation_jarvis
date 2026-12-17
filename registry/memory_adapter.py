@@ -275,4 +275,86 @@ class LocalMemoryAdapter:
         except Exception as e:
             return {"ok": False, "error": str(e), "total_memories": 0}
 
-memory_adapter = LocalMemoryAdapter()
+class LazyMemoryAdapter:
+    """Defer private-memory access until a memory capability is actually used.
+
+    The security-demo gateway and its audit dashboard do not require the separate
+    ``LOCAL_AI_MEMORY`` store.  Eagerly opening that store at application import
+    made the whole local gateway unavailable when the optional store was offline
+    or intentionally inaccessible.  This proxy preserves existing callers while
+    failing closed for memory mutations and without probing the private store.
+    """
+
+    def __init__(self) -> None:
+        self._delegate: Optional[LocalMemoryAdapter] = None
+        self._initialization_failed = False
+        self._working_memory: Dict[str, Dict[str, Any]] = {}
+        self._session_memory: List[Dict[str, str]] = []
+
+    def _get_delegate(self) -> Optional[LocalMemoryAdapter]:
+        if self._delegate is not None:
+            return self._delegate
+        if self._initialization_failed:
+            return None
+        try:
+            self._delegate = LocalMemoryAdapter()
+        except Exception:
+            # Do not disclose private paths or database details through API errors.
+            self._initialization_failed = True
+        return self._delegate
+
+    def search(self, *args: Any, **kwargs: Any) -> List[Dict[str, Any]]:
+        delegate = self._get_delegate()
+        return delegate.search(*args, **kwargs) if delegate else []
+
+    def get(self, *args: Any, **kwargs: Any) -> Optional[Dict[str, Any]]:
+        delegate = self._get_delegate()
+        return delegate.get(*args, **kwargs) if delegate else None
+
+    def store(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        delegate = self._get_delegate()
+        return delegate.store(*args, **kwargs) if delegate else {
+            "ok": False, "error": "private_memory_unavailable"
+        }
+
+    def update(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        delegate = self._get_delegate()
+        return delegate.update(*args, **kwargs) if delegate else {
+            "ok": False, "error": "private_memory_unavailable"
+        }
+
+    def get_status(self) -> Dict[str, Any]:
+        delegate = self._get_delegate()
+        return delegate.get_status() if delegate else {
+            "healthy": False, "available": False,
+            "error": "private_memory_unavailable",
+        }
+
+    def get_project_overview(self, project: str = "global") -> Dict[str, Any]:
+        delegate = self._get_delegate()
+        return delegate.get_project_overview(project) if delegate else {
+            "ok": False, "project": project, "total_memories": 0,
+            "error": "private_memory_unavailable",
+        }
+
+    def get_working_memory(self, task_id: str) -> Dict[str, Any]:
+        return self._working_memory.get(task_id, {})
+
+    def set_working_memory(self, task_id: str, key: str, value: Any) -> None:
+        self._working_memory.setdefault(task_id, {})[key] = value
+
+    def clear_working_memory(self, task_id: str) -> None:
+        self._working_memory.pop(task_id, None)
+
+    def append_session_message(self, role: str, content: str) -> None:
+        self._session_memory.append({"role": role, "content": content})
+        self._session_memory = self._session_memory[-25:]
+
+    def get_compressed_session_context(self, max_tokens: int = 1500) -> str:
+        return "\n".join(
+            f"- **{item['role'].capitalize()}**: {item['content'][:180]}"
+            for item in self._session_memory[-10:]
+        )
+
+
+memory_adapter = LazyMemoryAdapter()

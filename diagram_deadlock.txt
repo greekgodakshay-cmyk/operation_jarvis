@@ -1,0 +1,17 @@
+### Deadlock Resource Allocation Graph (ASCII)
+
+       P1          P2
+      /  \        /  \
+     |    |      |    |
+     | R1 |<----->| R2 |
+     |____|      |____|
+      ^  v        ^  v
+     [Held]     [Held]
+      |          |
+     (Wait)    (Wait)
+
+Legend:
+- P: Process
+- R: Resource
+- -> : Request/Allocation edge
+- <--- : Circular Wait (Deadlock)

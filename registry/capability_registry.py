@@ -2,9 +2,11 @@
 Central Capability Registry for Operation Jarvis.
 Unifies Native Tools, Memory Adapters, Desktop Automation, and MCP Services.
 """
+import json
 import re
 import time
 import uuid
+from pathlib import Path
 from config.settings import settings
 from typing import Any, Callable, Dict, List, Optional
 from core.types import PermissionLevel, ToolCall, ToolResult
@@ -161,6 +163,9 @@ class CapabilityRegistry:
             "file": "path",
             "file_path": "path",
             "cmd": "command",
+            # Preserve the common email API spelling while retaining the single
+            # canonical schema field consumed by the approval policy and handler.
+            "to": "recipient",
             "query_text": "query",
             "q": "query",
             "target_dir": "working_dir",
@@ -301,10 +306,7 @@ class CapabilityRegistry:
         # 3. Execution with Timing and Error Handling
         start_time = time.time()
         try:
-            try:
-                output = cap.handler(**sanitized_args)
-            except TypeError:
-                output = cap.handler(**arguments)
+            output = cap.handler(**sanitized_args)
             duration_ms = (time.time() - start_time) * 1000.0
 
             # Wrap string outputs in prompt-injection guard with source provenance
@@ -1088,6 +1090,22 @@ class CapabilityRegistry:
         ))
 
         # Agent Ecosystem Discovery (MultiAgentOrchestrator reconciliation)
+        agent_catalog_path = Path(__file__).resolve().parent.parent / "JARVIS_CAPABILITY_REGISTRY.json"
+
+        def _catalog_agents(status: Optional[str] = None) -> List[Dict[str, Any]]:
+            """Read the project-owned catalog without opening private memory."""
+            try:
+                raw = json.loads(agent_catalog_path.read_text(encoding="utf-8"))
+                agents = raw.get("agents", [])
+                if not isinstance(agents, list):
+                    return []
+                return [
+                    agent for agent in agents
+                    if isinstance(agent, dict) and (status is None or agent.get("status") == status)
+                ]
+            except (OSError, ValueError, TypeError):
+                return []
+
         def _ensure_memory_path():
             import sys
             mem_root = str(settings.memory_root)
@@ -1102,7 +1120,13 @@ class CapabilityRegistry:
                 agents = orch.get_agents(status=status)
                 return {"ok": True, "count": len(agents), "agents": agents}
             except Exception as e:
-                return {"ok": False, "error": str(e), "agents": []}
+                # The catalog is intentionally static metadata, not a health
+                # assertion.  It keeps this read-only dashboard capability
+                # available when the optional private-memory store is offline.
+                agents = _catalog_agents(status)
+                if agents:
+                    return {"ok": True, "count": len(agents), "agents": agents, "source": "project_catalog"}
+                return {"ok": False, "error": "agent_registry_unavailable", "agents": []}
 
         def _exec_agent_status(agent_id: str) -> Dict[str, Any]:
             try:
@@ -1115,7 +1139,10 @@ class CapabilityRegistry:
                         return {"ok": True, "agent": a}
                 return {"ok": False, "error": f"Agent '{agent_id}' not found in registry."}
             except Exception as e:
-                return {"ok": False, "error": str(e)}
+                for agent in _catalog_agents():
+                    if agent.get("agent_id") == agent_id:
+                        return {"ok": True, "agent": agent, "source": "project_catalog"}
+                return {"ok": False, "error": "agent_registry_unavailable"}
 
         self.register(Capability(
             name="agent_list",
@@ -1408,7 +1435,6 @@ class CapabilityRegistry:
 
         # Document Intelligence Capabilities
         from core.doc_intelligence import doc_intelligence
-        from pathlib import Path
 
         self.register(Capability(
             name="document_ingest",

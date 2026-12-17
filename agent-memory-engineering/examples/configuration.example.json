@@ -1,0 +1,34 @@
+{
+  "storage": {
+    "engine": "sqlite_fts5",
+    "database_path": "./storage/agent_memory.db",
+    "busy_timeout_ms": 5000,
+    "journal_mode": "WAL",
+    "synchronous": "NORMAL"
+  },
+  "context_injection": {
+    "max_total_context_tokens": 2000,
+    "category_budgets": {
+      "architecture_decisions": 600,
+      "user_preferences": 300,
+      "project_conventions": 400,
+      "error_resolutions": 400,
+      "active_context": 300
+    },
+    "allow_elastic_rebalance": true,
+    "min_importance_threshold": 2
+  },
+  "deduplication": {
+    "enabled": true,
+    "jaccard_threshold": 0.75,
+    "auto_supersede_exact_title": true
+  },
+  "security": {
+    "enable_secret_redaction": true,
+    "enforce_project_isolation": true,
+    "allowed_workspace_roots": [
+      "./",
+      "./storage"
+    ]
+  }
+}

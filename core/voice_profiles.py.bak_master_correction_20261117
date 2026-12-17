@@ -1,0 +1,178 @@
+"""
+Voice Profile Manager for Operation JARVIS.
+Maintains independent voice identities:
+  1. JARVIS (Default): Refined British synthetic persona (Kokoro bm_george, speed 1.0)
+  2. ULTRON: Deep, cold, authoritative synthetic AI persona with metallic resonance (Fenrir+Onyx, speed 0.92)
+Preserves existing audio caching, Android PWA streaming, and local Windows playback.
+"""
+import json
+import logging
+import os
+import subprocess
+import uuid
+import time
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+logger = logging.getLogger("jarvis.voice")
+
+ROOT_DIR = Path(r"C:\Users\Akshay aravind .rv\operation_jarvis")
+DATA_DIR = ROOT_DIR / "data"
+AUDIO_CACHE_DIR = DATA_DIR / "audio_cache"
+PROFILE_CONFIG_FILE = DATA_DIR / "voice_profile.json"
+
+PYTHON_VOICE = Path(r"C:\Users\Akshay aravind .rv\LOCAL_AI_MEMORY\.venv_voice\Scripts\python.exe")
+SCRIPT_JARVIS = ROOT_DIR / "scripts" / "kokoro_tts.py"
+SCRIPT_ULTRON = ROOT_DIR / "scripts" / "ultron_tts.py"
+
+AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+class VoiceProfileManager:
+    def __init__(self):
+        self.config_file = PROFILE_CONFIG_FILE
+
+    def get_active_profile(self) -> str:
+        """Retrieves active voice profile ('JARVIS' or 'ULTRON'). Defaults to 'JARVIS'."""
+        if self.config_file.exists():
+            try:
+                data = json.loads(self.config_file.read_text(encoding="utf-8"))
+                return data.get("active_profile", "JARVIS").upper()
+            except Exception:
+                pass
+        return "JARVIS"
+
+    def is_voice_enabled(self) -> bool:
+        """Checks if voice audio output is enabled."""
+        if self.config_file.exists():
+            try:
+                data = json.loads(self.config_file.read_text(encoding="utf-8"))
+                return bool(data.get("voice_enabled", False))
+            except Exception:
+                pass
+        return False
+
+    def set_voice_enabled(self, enabled: bool) -> Dict[str, Any]:
+        """Enables or disables voice audio output."""
+        data = {}
+        if self.config_file.exists():
+            try:
+                data = json.loads(self.config_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        data["voice_enabled"] = bool(enabled)
+        data["updated_at"] = time.time()
+        self.config_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        state_str = "ENABLED" if enabled else "DISABLED"
+        return {"ok": True, "voice_enabled": bool(enabled), "message": f"Voice output is now {state_str}."}
+
+    def set_active_profile(self, profile_name: str) -> Dict[str, Any]:
+        """Sets the active voice profile."""
+        norm = profile_name.strip().upper()
+        if norm not in ["JARVIS", "ULTRON"]:
+            raise ValueError(f"Unknown voice profile '{profile_name}'. Valid profiles: JARVIS, ULTRON")
+
+        data = {}
+        if self.config_file.exists():
+            try:
+                data = json.loads(self.config_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        data["active_profile"] = norm
+        data["updated_at"] = time.time()
+        self.config_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        return {"ok": True, "active_profile": norm, "message": f"Active voice profile set to {norm}."}
+
+    def list_profiles(self) -> Dict[str, Any]:
+        """Returns details and descriptions for all registered voice profiles."""
+        active = self.get_active_profile()
+        enabled = self.is_voice_enabled()
+        return {
+            "active_profile": active,
+            "voice_enabled": enabled,
+            "profiles": {
+                "JARVIS": {
+                    "name": "JARVIS (British Baseline)",
+                    "engine": "Kokoro-82M ONNX",
+                    "voice": "bm_george",
+                    "speed": 1.0,
+                    "description": "Refined, intelligent, polite British synthetic AI delivery. Workstation default.",
+                    "is_active": active == "JARVIS"
+                },
+                "ULTRON": {
+                    "name": "ULTRON (Cold Authoritative)",
+                    "engine": "Kokoro-82M ONNX + Metallic Comb DSP",
+                    "voice": "0.65 am_fenrir + 0.35 am_onyx",
+                    "speed": 0.92,
+                    "description": "Deep, masculine, authoritative synthetic delivery with subtle metallic resonance.",
+                    "is_active": active == "ULTRON"
+                }
+            }
+        }
+
+    def synthesize(
+        self,
+        text: str,
+        profile: Optional[str] = None,
+        output_path: Optional[str] = None,
+        play: bool = False
+    ) -> Dict[str, Any]:
+        """
+        Synthesizes text into speech using the requested (or active) voice profile.
+        Returns the output path, duration, and status.
+        """
+        selected = (profile or self.get_active_profile()).upper()
+        if not output_path:
+            audio_id = f"voice_{uuid.uuid4().hex[:10]}"
+            target_wav = AUDIO_CACHE_DIR / f"{audio_id}.wav"
+        else:
+            target_wav = Path(output_path)
+
+        target_wav.parent.mkdir(parents=True, exist_ok=True)
+
+        # Sanitize text
+        clean_text = text.replace("*", "").replace("#", "").replace("`", "").strip()
+        if not clean_text:
+            return {"ok": False, "error": "No text provided for speech synthesis."}
+
+        if selected == "ULTRON":
+            cmd = [str(PYTHON_VOICE), str(SCRIPT_ULTRON), clean_text, str(target_wav)]
+            if play:
+                cmd.append("--play")
+        else:
+            cmd = [str(PYTHON_VOICE), str(SCRIPT_JARVIS), clean_text, str(target_wav), "bm_george", "1.0"]
+
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=40)
+            if res.returncode == 0 and target_wav.exists():
+                if play and selected != "ULTRON":
+                    # Play JARVIS speech via winsound
+                    try:
+                        import winsound
+                        winsound.PlaySound(str(target_wav), winsound.SND_FILENAME)
+                    except Exception:
+                        pass
+
+                return {
+                    "ok": True,
+                    "profile_used": selected,
+                    "wav_path": str(target_wav),
+                    "size_bytes": target_wav.stat().st_size
+                }
+            else:
+                return {
+                    "ok": False,
+                    "error": f"Synthesis process returned code {res.returncode}: {res.stderr or res.stdout}"
+                }
+        except Exception as ex:
+            return {"ok": False, "error": str(ex)}
+
+    def stop_playback(self) -> bool:
+        """Stops active audio playback."""
+        cmd = [str(PYTHON_VOICE), str(SCRIPT_ULTRON), "--stop"]
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=5)
+            return True
+        except Exception:
+            return False
+
+voice_manager = VoiceProfileManager()

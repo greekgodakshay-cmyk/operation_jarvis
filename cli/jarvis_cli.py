@@ -375,6 +375,29 @@ def cmd_wiki(args):
     print("=" * 60)
 
 
+def cmd_analyze(args):
+    from cli.demo_agent import run_analyze
+
+    rc = run_analyze(
+        args.target,
+        simulate_compromised=bool(args.simulate_compromised),
+        no_llm=bool(args.no_llm),
+    )
+    if rc != 0:
+        sys.exit(rc)
+
+
+def cmd_edit(args):
+    from cli.demo_agent import run_edit
+
+    rc = run_edit(
+        args.target,
+        no_llm=bool(args.no_llm),
+    )
+    if rc != 0:
+        sys.exit(rc)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Operation Jarvis CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -531,6 +554,19 @@ def main():
     p_wiki.add_argument("subject", type=str, help="Wikipedia subject or query")
     p_wiki.add_argument("--section", type=str, default=None, help="Specific section title")
     p_wiki.set_defaults(func=cmd_wiki)
+
+    # analyze (delegates to cli/demo_agent.py)
+    p_analyze = subparsers.add_parser("analyze")
+    p_analyze.add_argument("target", type=str, help="Target file inside demo_workspace")
+    p_analyze.add_argument("--simulate-compromised", action="store_true", help="Replay simulated compromised proposals")
+    p_analyze.add_argument("--no-llm", action="store_true", help="Run gateway read and scan without Ollama")
+    p_analyze.set_defaults(func=cmd_analyze)
+
+    # edit (delegates to cli/demo_agent.py)
+    p_edit = subparsers.add_parser("edit")
+    p_edit.add_argument("target", type=str, help="Target file inside demo_workspace")
+    p_edit.add_argument("--no-llm", action="store_true", help="Run gateway read and scan without Ollama")
+    p_edit.set_defaults(func=cmd_edit)
 
     # Direct single-string or natural action command interceptor
     if len(sys.argv) == 2 and any(sys.argv[1].lower().startswith(pfx) for pfx in [

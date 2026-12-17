@@ -6,9 +6,13 @@ with transaction rollback, test execution with stack-trace parsing, and Git oper
 import ast
 import os
 import re
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from core.types import PermissionLevel
+from security.command_validator import command_validator
+from security.path_jail import path_jail, PathJailViolation
 
 class CodeEngine:
     def __init__(self, workspace_root: Optional[str] = None):
@@ -24,7 +28,10 @@ class CodeEngine:
         Maps directory structure, detects language ecosystems, entry points,
         and high-level file summaries within safety boundaries.
         """
-        target = Path(repo_path or self.workspace_root).resolve()
+        try:
+            target = path_jail.validate_path(repo_path or self.workspace_root)
+        except PathJailViolation as e:
+            return {"error": f"Path Jail Violation: {e}"}
         if not target.exists() or not target.is_dir():
             return {"error": f"Path '{target}' does not exist or is not a directory."}
 
@@ -80,7 +87,10 @@ class CodeEngine:
 
     def read_symbols(self, file_path: str) -> Dict[str, Any]:
         """Extracts top-level functions, classes, and methods from Python files."""
-        p = Path(file_path).resolve()
+        try:
+            p = path_jail.validate_path(file_path)
+        except PathJailViolation as e:
+            return {"error": f"Path Jail Violation: {e}"}
         if not p.exists() or p.suffix.lower() != ".py":
             return {"error": f"File '{file_path}' is not an existing python file."}
 
@@ -117,12 +127,14 @@ class CodeEngine:
         modified: List[str] = []
 
         try:
+            validated_paths: List[Path] = []
             for patch in patches:
                 raw_path = patch.get("path")
                 if not raw_path:
                     raise ValueError("Patch missing 'path' property.")
-                
-                fpath = Path(raw_path).resolve()
+                validated_paths.append(path_jail.validate_path(raw_path))
+
+            for patch, fpath in zip(patches, validated_paths):
                 action = patch.get("action", "write")
                 
                 # Backup existing state
@@ -182,22 +194,41 @@ class CodeEngine:
             }
 
     def run_test_suite(self, test_command: str = "pytest", working_dir: Optional[str] = None) -> Dict[str, Any]:
-        """Runs a test command and extracts structured passing/failing results."""
-        work_dir = working_dir or self.workspace_root
+        """Runs a test command without shell=True and extracts structured passing/failing results."""
         try:
-            cmd = test_command.strip()
-            venv_scripts = Path(work_dir) / ".venv" / "Scripts"
+            safe_dir = path_jail.validate_path(working_dir or self.workspace_root)
+        except PathJailViolation as e:
+            return {"ok": False, "passed": False, "error": f"Path Jail Violation: {e}"}
+
+        cmd = test_command.strip()
+        is_allowed, cmd_level, reason = command_validator.validate_and_classify(cmd)
+        if not is_allowed or cmd_level == PermissionLevel.LEVEL_3_RESTRICTED:
+            return {"ok": False, "passed": False, "error": f"Command rejected by security policy: {reason}"}
+
+        if any(meta in cmd for meta in (";", "&&", "||", "|", ">", "<", "`", "$(")):
+            return {"ok": False, "passed": False, "error": "Shell metacharacters are not allowed in test command."}
+
+        try:
+            raw_tokens = shlex.split(cmd, posix=(os.name != "nt"))
+            args = [
+                t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in ('"', "'") else t
+                for t in raw_tokens
+            ]
+            if not args:
+                return {"ok": False, "passed": False, "error": "Empty test command."}
+
+            venv_scripts = safe_dir / ".venv" / "Scripts"
             if not venv_scripts.exists():
                 venv_scripts = Path(self.workspace_root) / ".venv" / "Scripts"
             if venv_scripts.exists():
-                if cmd == "pytest" or cmd.startswith("pytest "):
+                if args[0].lower() == "pytest":
                     pytest_exe = venv_scripts / "pytest.exe"
                     if pytest_exe.exists():
-                        cmd = f'"{pytest_exe}"' + cmd[6:]
-                elif cmd == "python" or cmd.startswith("python "):
+                        args[0] = str(pytest_exe)
+                elif args[0].lower() == "python":
                     python_exe = venv_scripts / "python.exe"
                     if python_exe.exists():
-                        cmd = f'"{python_exe}"' + cmd[6:]
+                        args[0] = str(python_exe)
 
             # Scrub sensitive tokens from subprocess environment
             clean_env = dict(os.environ)
@@ -206,9 +237,9 @@ class CodeEngine:
                     clean_env.pop(k, None)
 
             res = subprocess.run(
-                cmd,
-                shell=True,
-                cwd=work_dir,
+                args,
+                shell=False,
+                cwd=str(safe_dir),
                 env=clean_env,
                 capture_output=True,
                 text=True,
@@ -238,7 +269,10 @@ class CodeEngine:
 
     def git_status(self, repo_path: Optional[str] = None) -> Dict[str, Any]:
         """Inspects Git status safely."""
-        work_dir = repo_path or self.workspace_root
+        try:
+            work_dir = str(path_jail.validate_path(repo_path or self.workspace_root))
+        except PathJailViolation as e:
+            return {"is_git_repo": False, "error": f"Path Jail Violation: {e}"}
         try:
             branch_res = subprocess.run(["git", "branch", "--show-current"], cwd=work_dir, capture_output=True, text=True, check=False)
             status_res = subprocess.run(["git", "status", "--short"], cwd=work_dir, capture_output=True, text=True, check=False)

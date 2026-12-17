@@ -1,0 +1,47 @@
+PRE_CHANGE_STATE
+Timestamp: 2026-12-17T19:51:47.076560
+Project Root: C:\Users\Akshay aravind .rv\operation_jarvis
+Git HEAD: c5faf54739921aa56b44ab4eaa030dbdbb04f624
+SQLite Tables (data/jarvis_tasks.db): {"jarvis_tasks": 195, "jarvis_approvals": 0}
+Baseline Pytest (tests/test_authorization_coverage.py, tests/test_dashboard.py, tests/test_phase1_reliability.py):
+  15 passed, 1 pre-existing failure (test_runtime_audit_level3_tool_blocked_without_token: missing required 'recipient' parameter for email_send)
+Existing Routes Count: 54
+
+Git Porcelain Status:
+## main...origin/main
+?? FINAL_RELEASE_VERIFICATION.md
+?? IP_OWNERSHIP_INVENTORY.md
+?? MARKETPLACE_SKILL_REPORT.md
+?? PRIVATE_FILES_REPORT.md
+?? PRODUCT_READINESS_REPORT.md
+?? PUBLIC_CANDIDATES_REPORT.md
+?? SECURITY_AUDIT_REPORT.md
+?? THIRD_PARTY_LICENSE_REPORT.md
+?? agent-memory-engineering/
+?? cli/jarvis_cli.py.bak_v2_20261117
+?? cli/jarvis_voice.py.bak_master_correction_20261117
+?? cli/jarvis_voice.py.bak_v2_20261117
+?? config/settings.py.bak_master_correction_20261117
+?? core/bonsai_client.py.bak_v2_20261117
+?? core/llm_client.py.bak_bonsai_integration
+?? core/model_router.py.bak_bonsai_integration
+?? core/orchestrator.py.bak_master_correction_20261117
+?? core/orchestrator.py.bak_v2_20261117
+?? core/voice_profiles.py.bak_master_correction_20261117
+?? core/voice_profiles.py.bak_v2_20261117
+?? data/active_model.json
+?? data/app_aliases.json
+?? data/app_registry_cache.json
+?? data/bonsai_test_results.json
+?? data/voice_profile.json
+?? diagram_deadlock.txt
+?? operation-jarvis-public/
+?? registry/capability_registry.py.bak_bonsai_integration
+?? registry/capability_registry.py.bak_master_correction_20261117
+?? registry/capability_registry.py.bak_v2_20261117
+?? registry/memory_adapter.py.bak_bonsai_integration
+?? registry/memory_adapter.py.bak_master_correction_20261117
+?? registry/native_tools.py.bak_bonsai_integration
+?? reports/
+?? scripts/ultron_tts.py.bak_v2_20261117
+?? security/policy_engine.py.bak_v2_20261117

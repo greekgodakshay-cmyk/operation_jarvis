@@ -171,7 +171,9 @@ class OllamaLLMClient:
         allow_cloud: bool = False,
         think: Optional[bool] = None,
         priority: Optional[InferencePriority] = None,
-        allow_continuation: bool = True
+        allow_continuation: bool = True,
+        keep_alive: Optional[Any] = None,
+        seed: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Sends chat completion request to local Ollama or OpenRouter.
@@ -241,7 +243,9 @@ class OllamaLLMClient:
             max_retries,
             think=think,
             priority=priority or InferencePriority.ORCHESTRATION,
-            allow_continuation=allow_continuation
+            allow_continuation=allow_continuation,
+            keep_alive=keep_alive,
+            seed=seed,
         )
 
     def _raw_post_chat(self, payload: Dict[str, Any]) -> httpx.Response:
@@ -258,24 +262,32 @@ class OllamaLLMClient:
         max_retries: int,
         think: Optional[bool] = None,
         priority: InferencePriority = InferencePriority.ORCHESTRATION,
-        allow_continuation: bool = True
+        allow_continuation: bool = True,
+        keep_alive: Optional[Any] = None,
+        seed: Optional[int] = None,
     ) -> Dict[str, Any]:
         # Ensure default open intelligence system prompt is present if caller didn't provide one
         chat_messages = list(messages)
         if not any(m.get("role") == "system" for m in chat_messages):
             chat_messages.insert(0, {"role": "system", "content": DEFAULT_OPEN_SYSTEM_PROMPT})
 
+        options: Dict[str, Any] = {
+            "temperature": temperature if temperature is not None else settings.temperature,
+            "num_predict": num_predict if num_predict is not None else settings.max_tokens,
+            "num_ctx": getattr(settings, "context_window", 8192)
+        }
+        if seed is not None:
+            options["seed"] = seed
+
         payload: Dict[str, Any] = {
             "model": model_name,
             "messages": chat_messages,
             "stream": False,
             "think": False if think is None else think,
-            "options": {
-                "temperature": temperature if temperature is not None else settings.temperature,
-                "num_predict": num_predict if num_predict is not None else settings.max_tokens,
-                "num_ctx": getattr(settings, "context_window", 8192)
-            }
+            "options": options
         }
+        if keep_alive is not None:
+            payload["keep_alive"] = keep_alive
         if format_json:
             payload["format"] = "json"
         if tools:

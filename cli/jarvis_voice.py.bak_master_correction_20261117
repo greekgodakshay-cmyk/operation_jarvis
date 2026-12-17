@@ -1,0 +1,96 @@
+"""
+Voice Profile Management CLI for Operation JARVIS.
+Commands:
+  python cli/jarvis_voice.py status
+  python cli/jarvis_voice.py jarvis
+  python cli/jarvis_voice.py ultron
+  python cli/jarvis_voice.py test [profile]
+  python cli/jarvis_voice.py stop
+"""
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from core.voice_profiles import voice_manager
+
+def print_header(title: str):
+    print("\n" + "=" * 60)
+    print(f"  OPERATION JARVIS — {title}")
+    print("=" * 60)
+
+def cmd_status():
+    print_header("VOICE PROFILE STATUS")
+    info = voice_manager.list_profiles()
+    active = info["active_profile"]
+    print(f"Active Profile:   {active}")
+    print("\nAvailable Voice Profiles:")
+    for key, p in info["profiles"].items():
+        tag = " [ACTIVE]" if p["is_active"] else ""
+        print(f"\n* {p['name']}{tag}")
+        print(f"  Engine:       {p['engine']}")
+        print(f"  Voice Blend:  {p['voice']}")
+        print(f"  Speech Rate:  {p['speed']}x")
+        print(f"  Description:  {p['description']}")
+    print("\n" + "=" * 60 + "\n")
+
+def cmd_set_profile(name: str):
+    print_header(f"ACTIVATING VOICE PROFILE: {name.upper()}")
+    try:
+        res = voice_manager.set_active_profile(name)
+        print(f"[OK] {res['message']}")
+    except Exception as e:
+        print(f"[ERR] {e}")
+        sys.exit(1)
+    print("=" * 60 + "\n")
+
+def cmd_test(profile: str = None):
+    p = (profile or voice_manager.get_active_profile()).upper()
+    print_header(f"TESTING SYNTHESIS: {p}")
+    text = (
+        "I am Ultron. Your workstation systems are fully synchronized and operational."
+        if p == "ULTRON" else
+        "Good day, sir. JARVIS voice synthesis pipeline is operating at optimal efficiency."
+    )
+    print(f"Text: \"{text}\"")
+    print("Synthesizing waveform...")
+    res = voice_manager.synthesize(text, profile=p, play=False)
+    if res.get("ok"):
+        print(f"[OK] Audio rendered successfully: {res['wav_path']}")
+        print(f"     File size: {res['size_bytes']} bytes")
+    else:
+        print(f"[ERR] Synthesis failed: {res.get('error')}")
+        sys.exit(1)
+    print("=" * 60 + "\n")
+
+def cmd_stop():
+    voice_manager.stop_playback()
+    print("[OK] Active audio playback halted.")
+
+def main():
+    if len(sys.argv) < 2:
+        cmd_status()
+        print("Usage: jarvis-voice [status | jarvis | ultron | test | stop]")
+        return
+
+    sub = sys.argv[1].lower().strip()
+    if sub in ["status", "st", "-s"]:
+        cmd_status()
+    elif sub in ["jarvis", "j", "british"]:
+        cmd_set_profile("JARVIS")
+    elif sub in ["ultron", "u"]:
+        cmd_set_profile("ULTRON")
+    elif sub in ["test", "t"]:
+        target = sys.argv[2] if len(sys.argv) > 2 else None
+        cmd_test(target)
+    elif sub in ["stop"]:
+        cmd_stop()
+    else:
+        print(f"Unknown subcommand: '{sub}'")
+        print("Valid subcommands: status, jarvis, ultron, test, stop")
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()

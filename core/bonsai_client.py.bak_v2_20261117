@@ -1,0 +1,253 @@
+"""
+Bonsai 2-27B Client for Operation JARVIS.
+Provides high-performance OpenAI-compatible connectivity to the local PrismML llama.cpp
+runtime on port 8080 (Ternary-Bonsai-2-27B-PQ2_0.gguf).
+Supports native function calling, streaming, structured JSON, reasoning tag extraction,
+and context-window budget management.
+"""
+import json
+import logging
+import os
+import re
+import time
+import uuid
+from typing import Any, Dict, List, Optional
+import httpx
+
+logger = logging.getLogger("jarvis.bonsai")
+
+BONSAI_DEFAULT_BASE_URL = "http://127.0.0.1:8080/v1"
+BONSAI_DEFAULT_MODEL = "bonsai"
+BONSAI_MAX_CTX = 4096
+
+class BonsaiClientError(Exception):
+    pass
+
+class BonsaiClient:
+    def __init__(self, base_url: Optional[str] = None, timeout: float = 300.0):
+        self.base_url = (base_url or os.getenv("BONSAI_API_URL", BONSAI_DEFAULT_BASE_URL)).rstrip("/")
+        self.health_url = self.base_url.replace("/v1", "") + "/health"
+        self.timeout = httpx.Timeout(timeout=timeout, connect=15.0)
+        self.client = httpx.Client(base_url=self.base_url, timeout=self.timeout)
+
+    def is_healthy(self) -> bool:
+        """Checks if Bonsai llama-server is healthy and ready to accept requests."""
+        try:
+            r = httpx.get(self.health_url, timeout=2.0)
+            return r.status_code == 200 and r.json().get("status") == "ok"
+        except Exception:
+            return False
+
+    def get_server_metadata(self) -> Dict[str, Any]:
+        """Retrieves model and context metadata from llama-server."""
+        try:
+            r = self.client.get("/models", timeout=3.0)
+            if r.status_code == 200:
+                data = r.json()
+                models = data.get("data", []) or data.get("models", [])
+                if models:
+                    return models[0]
+            return {}
+        except Exception as e:
+            logger.debug(f"Could not retrieve server metadata: {e}")
+            return {}
+
+    def extract_clean_content(self, text: str) -> str:
+        """Strips internal reasoning / <think> tags while preserving answers."""
+        if not text:
+            return ""
+        clean = text.strip()
+        if "<think>" in clean and "</think>" in clean:
+            clean = re.sub(r"<think>.*?</think>", "", clean, flags=re.DOTALL).strip()
+        elif "<think>" in clean:
+            clean = clean.split("<think>", 1)[-1].strip()
+        clean = clean.replace("</think>", "").replace("<think>", "").strip()
+        return clean
+
+    def extract_json(self, text: str) -> Dict[str, Any]:
+        """Extracts JSON object from markdown code fences, plan patterns, or raw string."""
+        clean = self.extract_clean_content(text)
+        fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", clean, flags=re.DOTALL)
+        if fence_match:
+            try:
+                return json.loads(fence_match.group(1))
+            except json.JSONDecodeError:
+                pass
+
+        plan_match = re.search(r'(\{\s*"(?:reasoning|steps)".*\})', clean, flags=re.DOTALL)
+        if plan_match:
+            try:
+                return json.loads(plan_match.group(1))
+            except json.JSONDecodeError:
+                pass
+
+        last_brace = clean.rfind("}")
+        if last_brace != -1:
+            # Pass 1: look specifically for plan dictionary with 'steps' (including truncated repair)
+            for j in range(len(clean)):
+                if clean[j] == "{":
+                    candidate = clean[j:last_brace + 1]
+                    for suffix in ("", "\n]}", "\n]}}", "}"):
+                        try:
+                            p = json.loads(candidate + suffix)
+                            if isinstance(p, dict) and "steps" in p and isinstance(p["steps"], list) and len(p["steps"]) > 0:
+                                return p
+                        except Exception:
+                            continue
+
+            # Pass 2: any valid dictionary (only if not a plan context)
+            has_plan_markers = '"steps"' in clean or '"reasoning"' in clean
+            if not has_plan_markers:
+                for j in range(len(clean)):
+                    if clean[j] == "{":
+                        candidate = clean[j:last_brace + 1]
+                        try:
+                            p = json.loads(candidate)
+                            if isinstance(p, dict) and len(p) > 0:
+                                return p
+                        except Exception:
+                            continue
+
+        brace_match = re.search(r"(\{.*\})", clean, flags=re.DOTALL)
+        if brace_match:
+            try:
+                return json.loads(brace_match.group(1))
+            except json.JSONDecodeError:
+                pass
+        raise BonsaiClientError(f"Failed to parse valid JSON from Bonsai output:\n{clean}")
+
+    def chat(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: str = "auto",
+        format_json: bool = False,
+        temperature: float = 0.7,
+        max_tokens: int = 1024,
+        stream: bool = False,
+        max_retries: int = 3
+    ) -> Dict[str, Any]:
+        """
+        Executes a chat completion against the local Bonsai server.
+        Matches the return contract expected by Operation JARVIS core.
+        """
+        if not self.is_healthy():
+            raise BonsaiClientError(
+                "Bonsai server is not responding on port 8080. "
+                "Ensure Bonsai inference server is active via 'jarvis-model bonsai' or 'bonsai'."
+            )
+
+        payload: Dict[str, Any] = {
+            "model": BONSAI_DEFAULT_MODEL,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": stream
+        }
+
+        if format_json:
+            payload["response_format"] = {"type": "json_object"}
+
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = tool_choice
+
+        last_error = None
+        for attempt in range(1, max_retries + 1):
+            try:
+                start_time = time.time()
+                resp = self.client.post("/chat/completions", json=payload)
+                duration = time.time() - start_time
+
+                if resp.status_code != 200:
+                    raise BonsaiClientError(f"Bonsai returned HTTP {resp.status_code}: {resp.text}")
+
+                data = resp.json()
+                choice = data.get("choices", [{}])[0]
+                msg = choice.get("message", {})
+                
+                content = msg.get("content", "") or ""
+                reasoning = msg.get("reasoning_content", "") or ""
+                clean_content = self.extract_clean_content(content)
+                if not clean_content and reasoning:
+                    # Check if reasoning contains a JSON code fence or targeted plan object
+                    fence_m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", reasoning, flags=re.DOTALL)
+                    if fence_m:
+                        clean_content = fence_m.group(1).strip()
+                    else:
+                        plan_m = re.search(r'(\{\s*"(?:reasoning|steps)".*\})', reasoning, flags=re.DOTALL)
+                        if plan_m:
+                            clean_content = plan_m.group(1).strip()
+                        else:
+                            json_match = re.search(r"(\{.*\})", reasoning, flags=re.DOTALL)
+                            if json_match:
+                                clean_content = json_match.group(1).strip()
+                            else:
+                                clean_content = self.extract_clean_content(reasoning)
+
+                # Normalize native tool calls
+                raw_tool_calls = msg.get("tool_calls", [])
+                normalized_tool_calls = []
+                for tc in raw_tool_calls:
+                    f_info = tc.get("function", {})
+                    fn_name = f_info.get("name") or tc.get("name") or ""
+                    fn_args = f_info.get("arguments") or tc.get("arguments") or {}
+                    if isinstance(fn_args, str):
+                        try:
+                            fn_args = json.loads(fn_args)
+                        except Exception:
+                            pass
+                    if fn_name:
+                        normalized_tool_calls.append({
+                            "id": tc.get("id", f"call-{uuid.uuid4().hex[:8]}"),
+                            "type": "function",
+                            "function": {
+                                "name": fn_name,
+                                "arguments": fn_args
+                            }
+                        })
+
+                # Fallback: if tool_calls is empty but content has JSON tool call syntax
+                if not normalized_tool_calls and tools and "{" in content and "}" in content:
+                    for t in tools:
+                        t_name = t.get("function", {}).get("name", "")
+                        if f'"{t_name}"' in content or f"'{t_name}'" in content:
+                            try:
+                                parsed = self.extract_json(content)
+                                if parsed.get("name") == t_name or parsed.get("tool") == t_name:
+                                    normalized_tool_calls.append({
+                                        "id": f"call-{uuid.uuid4().hex[:8]}",
+                                        "type": "function",
+                                        "function": {
+                                            "name": t_name,
+                                            "arguments": parsed.get("arguments") or parsed.get("args") or parsed
+                                        }
+                                    })
+                            except Exception:
+                                pass
+
+                usage = data.get("usage", {})
+                prompt_tokens = usage.get("prompt_tokens", 0)
+                comp_tokens = usage.get("completion_tokens", 0)
+
+                return {
+                    "role": msg.get("role", "assistant"),
+                    "content": clean_content,
+                    "raw_content": content,
+                    "thinking": reasoning,
+                    "tool_calls": normalized_tool_calls,
+                    "duration_seconds": round(duration, 3),
+                    "prompt_eval_count": prompt_tokens,
+                    "eval_count": comp_tokens,
+                    "model_used": "bonsai-2-27b",
+                    "is_cloud": False,
+                    "provider": "bonsai_local"
+                }
+
+            except Exception as e:
+                last_error = e
+                time.sleep(1.0 * attempt)
+
+        raise BonsaiClientError(f"Bonsai chat completion failed after {max_retries} attempts: {last_error}")
+
+bonsai_client = BonsaiClient()

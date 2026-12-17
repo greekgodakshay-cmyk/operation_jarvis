@@ -1,21 +1,23 @@
 """
 FastAPI REST API Server for Operation Jarvis Agent Runtime.
 """
+from dataclasses import asdict
 from typing import Any, Dict, List, Optional
-from fastapi import FastAPI, HTTPException, Query, BackgroundTasks, UploadFile, File, Form
-from fastapi.responses import RedirectResponse, PlainTextResponse, JSONResponse
+from fastapi import FastAPI, HTTPException, Query, BackgroundTasks, UploadFile, File, Form, Request
+from fastapi.responses import RedirectResponse, PlainTextResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 import psutil
 import re
 import time
 
 from config.settings import settings
-from core.types import TaskRecord, TaskStatus
+from core.types import TaskRecord, TaskStatus, PermissionLevel
 from core.orchestrator import orchestrator
 from core.llm_client import llm_client
 from storage.task_db import task_db
+from storage.audit_db import audit_db
 from storage.audit_logger import audit_logger
 from registry.capability_registry import capability_registry
 from registry.memory_adapter import memory_adapter
@@ -53,6 +55,59 @@ async def add_nocache_for_pwa_assets(request, call_next):
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
     return response
+
+AUDIT_SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; object-src 'none'; "
+        "base-uri 'none'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+}
+
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "testserver"}
+
+
+def _is_loopback_host(host_header: Optional[str]) -> bool:
+    if not host_header:
+        return False
+    host = host_header.strip().lower()
+    if host.startswith("["):
+        end_idx = host.find("]")
+        if end_idx == -1:
+            return False
+        inner = host[1:end_idx]
+        rest = host[end_idx + 1:]
+        if inner != "::1":
+            return False
+        return rest == "" or (rest.startswith(":") and rest[1:].isdigit())
+    if ":" in host:
+        parts = host.split(":")
+        if len(parts) != 2 or not parts[1].isdigit():
+            return False
+        hostname = parts[0]
+    else:
+        hostname = host
+    return hostname in _LOOPBACK_HOSTS
+
+
+@app.middleware("http")
+async def enforce_audit_security(request: Request, call_next):
+    path = request.url.path
+    if path == "/audit" or path.startswith("/audit/"):
+        if not _is_loopback_host(request.headers.get("host")):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Forbidden: /audit endpoints accept loopback Host headers only."},
+                headers=AUDIT_SECURITY_HEADERS,
+            )
+        response = await call_next(request)
+        for header, value in AUDIT_SECURITY_HEADERS.items():
+            response.headers[header] = value
+        return response
+    return await call_next(request)
 
 class SubmitTaskRequest(BaseModel):
     objective: str = Field(..., description="High-level goal or instruction for the agent")
@@ -540,7 +595,14 @@ def api_query_documents(req: DocumentQueryRequest):
 @app.post("/api/v1/documents/ingest")
 def api_ingest_document(req: IngestDocumentRequest):
     from core.doc_intelligence import doc_intelligence
-    res = doc_intelligence.ingest_document(file_path=Path(req.file_path), force_reindex=req.force_reindex)
+    from security.path_jail import path_jail, PathJailViolation
+
+    try:
+        safe_path = path_jail.validate_path(req.file_path)
+    except PathJailViolation as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+    res = doc_intelligence.ingest_document(file_path=safe_path, force_reindex=req.force_reindex)
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error"))
     return res
@@ -765,17 +827,133 @@ class CodeMapRequest(BaseModel):
 def api_code_map(req: CodeMapRequest):
     """Maps project repository architecture, languages, and entry points."""
     from core.code_engine import code_engine
-    return code_engine.map_repository(req.path, max_depth=req.max_depth)
+    from security.path_jail import path_jail, PathJailViolation
+
+    target_path = req.path
+    if target_path is not None:
+        try:
+            target_path = str(path_jail.validate_path(target_path))
+        except PathJailViolation as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+    return code_engine.map_repository(target_path, max_depth=req.max_depth)
 
 class CodeTestRequest(BaseModel):
     command: str = "pytest -q"
     working_dir: Optional[str] = None
 
+_DISALLOWED_SHELL_META_RE = re.compile(r"(&&|\|\||[;|><`\r\n]|\$\()")
+_ALLOWED_CODE_TEST_PREFIXES = (
+    "pytest",
+    "python -m pytest",
+    "python -m unittest",
+    "uv run pytest",
+    "npm test",
+)
+
 @app.post("/api/v1/code/test")
 def api_code_test(req: CodeTestRequest):
     """Executes a test command and parses passing/failing results."""
     from core.code_engine import code_engine
-    return code_engine.run_test_suite(req.command, working_dir=req.working_dir)
+    from security.command_validator import command_validator
+    from security.path_jail import path_jail, PathJailViolation
+
+    validated_dir = req.working_dir
+    if validated_dir is not None:
+        try:
+            validated_dir = str(path_jail.validate_path(validated_dir))
+        except PathJailViolation as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+
+    if _DISALLOWED_SHELL_META_RE.search(req.command):
+        raise HTTPException(status_code=403, detail="Disallowed shell metacharacters in command.")
+
+    normalized_cmd = " ".join(req.command.strip().split()).lower()
+    if not any(normalized_cmd == p or normalized_cmd.startswith(p + " ") for p in _ALLOWED_CODE_TEST_PREFIXES):
+        raise HTTPException(
+            status_code=403,
+            detail="Only explicit test runner commands (pytest, python -m pytest, python -m unittest, uv run pytest, npm test) are permitted.",
+        )
+
+    is_allowed, perm_level, reason = command_validator.validate_and_classify(req.command)
+    if not is_allowed or perm_level == PermissionLevel.LEVEL_3_RESTRICTED:
+        raise HTTPException(status_code=403, detail=reason)
+
+    return code_engine.run_test_suite(req.command, working_dir=validated_dir)
+
+# --- Security Gateway & Read-Only Audit Dashboard Endpoints ---
+
+class ToolCallGatewayRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    session_id: str = Field(..., min_length=1, max_length=128)
+    tool: str = Field(..., min_length=1, max_length=128)
+    args: Dict[str, Any] = Field(default_factory=dict)
+
+@app.get("/health")
+def gateway_health():
+    """Gateway health and audit database status."""
+    return {
+        "status": "ok",
+        "service": "operation_jarvis_gateway",
+        "ollama_url": settings.ollama_api_url,
+        "audit_db": str(audit_db.db_path),
+    }
+
+@app.post("/tool-call")
+def gateway_tool_call(req: ToolCallGatewayRequest):
+    """Single HTTP tool-call entry point routed strictly through security.gateway."""
+    from security.gateway import handle_tool_call
+
+    result = handle_tool_call(
+        req.session_id,
+        req.tool,
+        req.args,
+        source="llm_proposal",
+    )
+    return asdict(result)
+
+AUDIT_DIR = (Path(__file__).resolve().parent.parent / "static" / "audit").resolve()
+
+@app.get("/audit", include_in_schema=False)
+def audit_dashboard_index():
+    index_path = AUDIT_DIR / "index.html"
+    if not index_path.is_file():
+        raise HTTPException(status_code=404, detail="Audit dashboard not found.")
+    return FileResponse(str(index_path), media_type="text/html; charset=utf-8")
+
+@app.get("/audit/static/{file_path:path}", include_in_schema=False)
+def audit_dashboard_static(file_path: str):
+    if not file_path or ".." in file_path.split("/") or "\\" in file_path:
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    target = (AUDIT_DIR / file_path).resolve()
+    try:
+        target.relative_to(AUDIT_DIR)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    media_type = "application/javascript; charset=utf-8" if target.suffix == ".js" else None
+    return FileResponse(str(target), media_type=media_type)
+
+@app.get("/audit/api/summary")
+def audit_api_summary():
+    """Read-only SQLite summary counters for the audit dashboard."""
+    return audit_db.get_summary()
+
+@app.get("/audit/api/events")
+def audit_api_events(
+    after_id: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
+):
+    """Read-only incremental event list joined with approval and execution outcomes."""
+    return {"events": audit_db.list_events(after_id=after_id, limit=limit)}
+
+@app.get("/audit/api/events/{event_id}")
+def audit_api_event_detail(event_id: int):
+    """Read-only detailed view of a single audit event."""
+    detail = audit_db.get_event_detail(event_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"Audit event {event_id} not found.")
+    return detail
 
 # --- Dashboard Static Files & Root Redirect ---
 
