@@ -44,9 +44,9 @@
     ]
   },
   "skill_lookup_us": {
-    "min": 93.14,
-    "median": 93.57,
-    "max": 96.21,
+    "min": 92.42,
+    "median": 94.09,
+    "max": 95.87,
     "sample_rankings": {
       "summarize a document": [
         "document-markdown-converter",
@@ -76,7 +76,7 @@
     }
   },
   "tool_disclosure": {
-    "lookup_us": 1130.86,
+    "lookup_us": 1103.5,
     "full_schema_chars": 36773,
     "selective_8_chars": 2461,
     "context_reduction_pct": 93.31
@@ -84,51 +84,71 @@
   "mcp_servers": {
     "chrome-devtools": {
       "command": "npx",
+      "serverUrl": null,
+      "transport": "stdio",
       "disabled": false,
       "broken_command": false
     },
     "firecrawl": {
       "command": "npx",
+      "serverUrl": null,
+      "transport": "stdio",
       "disabled": false,
       "broken_command": false
     },
     "hyperframes": {
       "command": null,
+      "serverUrl": "https://mcp.heygen.com/mcp/hyperframes/",
+      "transport": "remote_http",
       "disabled": false,
-      "broken_command": true
+      "broken_command": false
     },
     "perplexity": {
       "command": "npx",
+      "serverUrl": null,
+      "transport": "stdio",
       "disabled": false,
       "broken_command": false
     },
     "playwright": {
       "command": "npx",
+      "serverUrl": null,
+      "transport": "stdio",
       "disabled": false,
       "broken_command": false
     },
     "local-memory": {
       "command": "C:\\Users\\Akshay aravind .rv\\.local\\bin\\uv.exe",
+      "serverUrl": null,
+      "transport": "stdio",
       "disabled": false,
       "broken_command": false
     },
     "skillet": {
       "command": "node",
+      "serverUrl": null,
+      "transport": "stdio",
       "disabled": false,
       "broken_command": false
     },
     "sequential-thinking": {
       "command": "npx",
+      "serverUrl": null,
+      "transport": "stdio",
       "disabled": false,
       "broken_command": false
     },
     "markitdown": {
       "command": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.venv\\Scripts\\markitdown-mcp.exe",
+      "serverUrl": null,
+      "transport": "stdio",
       "disabled": false,
       "broken_command": false
     },
     "operation-jarvis": {
       "command": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.venv\\Scripts\\python.exe",
+      "serverUrl": null,
+      "transport": "stdio",
       "disabled": false,
       "broken_command": false
     }

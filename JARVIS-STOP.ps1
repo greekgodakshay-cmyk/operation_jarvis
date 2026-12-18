@@ -12,15 +12,25 @@ Write-Host "======================================================" -ForegroundC
 Write-Host "           OPERATION JARVIS -- WORKSTATION SHUTDOWN    " -ForegroundColor Yellow
 Write-Host "======================================================" -ForegroundColor Yellow
 
-# --- STEP 1: Unload Qwen 3.5 9B Model from GPU/RAM ---
+# --- STEP 1: Unload Resident Ollama Models from GPU/RAM (only if port 11434 is listening) ---
 Write-Host "[1/4] Unloading Qwen 3.5 9B from VRAM/RAM..." -NoNewline
-try {
-    & ollama stop qwen3.5:9b 2>$null
-    & ollama stop qwen-batman:latest 2>$null
-    & ollama stop qwen-text:latest 2>$null
-    Write-Host " Done." -ForegroundColor Green
-} catch {
-    Write-Host " (Model not currently resident)" -ForegroundColor Gray
+$ollamaListenStep1 = Get-NetTCPConnection -LocalPort 11434 -State Listen -ErrorAction SilentlyContinue
+if ($ollamaListenStep1) {
+    try {
+        $psResp = Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/ps" -Method Get -TimeoutSec 2 -ErrorAction Stop
+        $residentModels = @($psResp.models | ForEach-Object { $_.name } | Where-Object { $_ })
+        foreach ($mName in $residentModels) {
+            try {
+                $body = (@{ model = $mName; keep_alive = 0 } | ConvertTo-Json -Compress)
+                Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/generate" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 3 -ErrorAction SilentlyContinue | Out-Null
+            } catch {}
+        }
+        Write-Host " Done." -ForegroundColor Green
+    } catch {
+        Write-Host " (Ollama unload check skipped)" -ForegroundColor Gray
+    }
+} else {
+    Write-Host " (Ollama offline)" -ForegroundColor Gray
 }
 
 # --- STEP 2: Gracefully Stop JARVIS FastAPI Backend (Port 8000) ---
@@ -61,9 +71,9 @@ Get-Process -Name "llama-server" -ErrorAction SilentlyContinue | ForEach-Object 
     } catch {}
 }
 
-# Stop Ollama serve process
+# Stop Ollama serve and helper tray process
 $ollamaProcesses = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match "ollama" -and $_.CommandLine -match '\bserve\b' }
+    Where-Object { $_.Name -match "^ollama(\s+app)?\.exe$" }
 
 if ($ollamaProcesses) {
     foreach ($proc in $ollamaProcesses) {
@@ -92,9 +102,9 @@ if ($stoppedOllama) {
     Write-Host " (Not running)" -ForegroundColor Gray
 }
 
-# Stop any dedicated Kokoro TTS worker if resident
+# Stop any dedicated Kokoro TTS / Whisper / JARVIS uvicorn worker if resident (never kill unrelated scripts or MCP servers)
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match "python" -and ($_.CommandLine -match "kokoro_tts" -or $_.CommandLine -match "operation_jarvis" -or $_.CommandLine -match "whisper_server\.py") } |
+    Where-Object { $_.Name -match "python" -and ($_.CommandLine -match "kokoro_tts" -or $_.CommandLine -match "uvicorn\s+api\.app:app" -or $_.CommandLine -match "whisper_server\.py") } |
     ForEach-Object {
         try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
     }

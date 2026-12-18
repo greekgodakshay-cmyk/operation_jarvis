@@ -63,8 +63,10 @@ def main() -> int:
         for k, v in raw_mcp.items():
             mcp_servers[k] = {
                 "command": v.get("command"),
+                "serverUrl": v.get("serverUrl"),
+                "transport": "remote_http" if v.get("serverUrl") else "stdio",
                 "disabled": v.get("disabled", False),
-                "broken_command": v.get("command") is None,
+                "broken_command": v.get("command") is None and v.get("serverUrl") is None,
             }
 
     report = {

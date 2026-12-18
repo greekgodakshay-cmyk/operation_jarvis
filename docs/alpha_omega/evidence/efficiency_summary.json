@@ -1,0 +1,104 @@
+{
+  "methodology_note": "Illustrative workload mix weights for comparable baseline-vs-optimized workloads. Weights are explicitly labeled as illustrative (historical runtime telemetry did not record per-user daily prompt frequencies). Uncomparable dimensions (RAM, VRAM, token throughput, storage) are reported separately per Section 20 and never averaged into latency.",
+  "illustrative_weighted_latency": {
+    "workloads": [
+      {
+        "name": "qwen_resident_factual",
+        "weight": 0.45,
+        "baseline_s": 0.465,
+        "optimized_s": 0.1515,
+        "source_baseline": "C:\\AI\\_alpha_omega\\logs\\qwen_quick_default_8192.jsonl (mean of resident runs 2-3)",
+        "source_optimized": "C:\\AI\\_alpha_omega\\logs\\qwen_quick_99_2048.jsonl (mean of resident runs 2-3)"
+      },
+      {
+        "name": "qwen_cold_start_first_request",
+        "weight": 0.10,
+        "baseline_s": 10.147,
+        "optimized_s": 6.939,
+        "source_baseline": "C:\\AI\\_alpha_omega\\logs\\qwen_quick_default_8192.jsonl (run 1)",
+        "source_optimized": "C:\\AI\\_alpha_omega\\logs\\qwen_quick_99_2048.jsonl (run 1)"
+      },
+      {
+        "name": "bonsai_5task_compare_suite_4096",
+        "weight": 0.15,
+        "baseline_s": 60.000,
+        "optimized_s": 44.688,
+        "source_baseline": "C:\\AI\\_alpha_omega\\logs\\bonsai_compare_40_4096_no_think.jsonl (sum of 5 tasks)",
+        "source_optimized": "C:\\AI\\_alpha_omega\\logs\\bonsai_compare_46_4096_q8.jsonl (sum of 5 tasks)"
+      },
+      {
+        "name": "skill_routing_lookup",
+        "weight": 0.15,
+        "baseline_s": 0.0004315,
+        "optimized_s": 0.00009409,
+        "source_baseline": "docs/omega_alpha_bench.json (139 skills)",
+        "source_optimized": "docs/alpha_omega/evidence/capability_inventory.json (126 skills)"
+      },
+      {
+        "name": "backend_readiness_health",
+        "weight": 0.15,
+        "baseline_s": 0.098,
+        "optimized_s": 0.00135,
+        "source_baseline": "docs/omega_alpha_bench.json (/dashboard median)",
+        "source_optimized": "LEDGER.md R53 (/health 10-sample median)"
+      }
+    ],
+    "weighted_baseline_s": 11.2387,
+    "weighted_final_s": 7.4655,
+    "weighted_latency_reduction_pct": 33.57,
+    "note_on_production_bonsai_8192": "Using Bonsai -c 8192 (51.888s sum) in place of 4096 (44.688s sum) shifts weighted_final_s to 8.5455s (23.96% illustrative weighted latency reduction)."
+  },
+  "separated_dimensions": {
+    "generation_throughput": {
+      "qwen_resident_median_tok_s": {
+        "baseline": 13.36,
+        "optimized": 42.58,
+        "change_pct": 218.71,
+        "exact_unrounded": "13.356 -> 42.575 (+218.77%)"
+      },
+      "bonsai_4096_median_tok_s": {
+        "baseline_40_layers": 5.054,
+        "optimized_46_layers_q8": 6.454,
+        "change_pct": 27.70
+      },
+      "bonsai_8192_production_median_tok_s": {
+        "optimized_46_layers_q8_8192": 5.959,
+        "range_tok_s": [5.053, 6.12]
+      }
+    },
+    "context_and_tool_overhead": {
+      "total_tools": 93,
+      "selected_top_k": 10,
+      "tool_count_reduction_pct": 89.25,
+      "schema_char_reduction_10_pct": 91.60,
+      "schema_char_reduction_8_pct": 93.31,
+      "measured_ollama_prompt_tokens_all93": 4098,
+      "measured_ollama_prompt_tokens_top10": 969,
+      "measured_ollama_prompt_token_reduction_10_pct": 76.35,
+      "measured_ollama_prompt_tokens_top8": 815,
+      "measured_ollama_prompt_token_reduction_8_pct": 80.11
+    },
+    "resource_consumption": {
+      "qwen_peak_vram_mib": 5887,
+      "qwen_min_available_ram_gib": 8.634,
+      "bonsai_4096_peak_vram_mib": 5157,
+      "bonsai_4096_min_available_ram_gib": 2.413,
+      "bonsai_8192_peak_vram_mib": 5259,
+      "bonsai_8192_min_available_ram_gib": 2.967,
+      "idle_vram_used_mib": 0
+    },
+    "routing_and_readiness": {
+      "skill_count": 126,
+      "skill_overlaps": 2,
+      "skill_lookup_median_us": 94.09,
+      "mcp_broken_count": 0,
+      "health_median_ms": 1.35
+    },
+    "storage_recovery": {
+      "inspected_ai_roots_gib": 18.47,
+      "reclaimable_candidates_mib": 63.63,
+      "physical_bytes_reclaimed": 0,
+      "status": "HUMAN_GATED_H2_DEMO_FREEZE"
+    }
+  }
+}

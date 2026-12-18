@@ -14,11 +14,18 @@ from typing import Any, Dict
 
 import httpx
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
 JARVIS_BASE_URL = "http://127.0.0.1:8000/api/v1/mcp"
 MCP_TOKEN_FILE = Path(__file__).resolve().parents[1] / "data" / "jarvis_mcp.token"
 
 mcp = MCPServer("operation-jarvis")
+READ_ONLY_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
 
 
 def _get_token() -> str:
@@ -43,13 +50,13 @@ def _call_jarvis(method: str, path: str, payload: Dict[str, Any] | None = None, 
     return resp.json()
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
 def jarvis_get_status() -> str:
     """Retrieve JARVIS workstation health, active models, GPU/VRAM state, and voice status."""
     return json.dumps(_call_jarvis("GET", "/status"), indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
 def jarvis_opensky_status() -> str:
     """Check local OpenSky installation, process and bridge readiness without starting it."""
     return json.dumps(_call_jarvis("GET", "/opensky/status"), indent=2)
@@ -61,13 +68,13 @@ def jarvis_ask(prompt: str, include_memory: bool = True) -> str:
     return json.dumps(_call_jarvis("POST", "/ask", {"prompt": prompt, "include_memory": include_memory}), indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
 def jarvis_memory_search(query: str, limit: int = 5) -> str:
     """Search authorized JARVIS local SQLite memory snippets without exposing the raw database."""
     return json.dumps(_call_jarvis("POST", "/memory/search", {"query": query, "limit": limit}), indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
 def jarvis_list_applications(filter_query: str = "", limit: int = 50) -> str:
     """List verified registered Windows applications discovered by JARVIS."""
     return json.dumps(_call_jarvis("GET", "/applications", params={"filter_query": filter_query, "limit": limit}), indent=2)
@@ -100,7 +107,7 @@ def jarvis_stop() -> str:
     return json.dumps(_call_jarvis("POST", "/stop"), indent=2)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
 def jarvis_get_voice_status() -> str:
     """Return microphone, Faster-Whisper STT, Kokoro TTS, and active voice session status."""
     return json.dumps(_call_jarvis("GET", "/voice/status"), indent=2)

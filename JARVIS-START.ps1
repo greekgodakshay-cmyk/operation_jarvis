@@ -1,9 +1,15 @@
-# ==============================================================================
+﻿# ==============================================================================
 # OPERATION JARVIS — Workstation Quick-Start Script (JARVIS-START.ps1)
 # ==============================================================================
 # Idempotent, robust startup for Ollama (11434) and Operation JARVIS Backend (8000).
 # Keeps services hidden in background, verifies health, and displays status.
 # ==============================================================================
+param(
+    [switch]$NonInteractive,
+    [switch]$SkipTailscale,
+    [int]$HealthTimeoutSec = 30,
+    [string]$OllamaExeOverride = ""
+)
 
 $ErrorActionPreference = "Continue"
 
@@ -32,22 +38,34 @@ $ollamaListening = Get-NetTCPConnection -LocalPort 11434 -State Listen -ErrorAct
 if (-not $ollamaListening) {
     Write-Host " Starting..." -ForegroundColor Yellow
     Log-Startup "Ollama not running. Starting background process."
-    $ollamaExe = (Get-Command "ollama" -ErrorAction SilentlyContinue).Source
-    if (-not $ollamaExe -or -not (Test-Path $ollamaExe)) {
+    $ollamaExe = if ($OllamaExeOverride) { $OllamaExeOverride } else { (Get-Command "ollama" -ErrorAction SilentlyContinue).Source }
+    if (-not $OllamaExeOverride -and (-not $ollamaExe -or -not (Test-Path $ollamaExe))) {
         $ollamaExe = "C:\Users\Akshay aravind .rv\AppData\Local\Programs\Ollama\ollama.exe"
     }
+    if (-not (Test-Path $ollamaExe)) {
+        Write-Host "`n[FAILED] Ollama executable not found: $ollamaExe" -ForegroundColor Red
+        Log-Startup "ERROR: Ollama executable missing: $ollamaExe"
+        if (-not $NonInteractive) { Read-Host "Press Enter to exit..." }
+        exit 1
+    }
     $ollamaCmd = "`"$ollamaExe`" serve"
-    Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+    $ollamaCreate = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
         CommandLine = $ollamaCmd
         CurrentDirectory = $root
-    } | Out-Null
+    }
+    if ($ollamaCreate.ReturnValue -ne 0) {
+        Write-Host "`n[FAILED] Ollama launch failed (Win32 code $($ollamaCreate.ReturnValue))." -ForegroundColor Red
+        Log-Startup "ERROR: Ollama launch failed (code $($ollamaCreate.ReturnValue))."
+        if (-not $NonInteractive) { Read-Host "Press Enter to exit..." }
+        exit 1
+    }
 } else {
     Write-Host " Already running." -ForegroundColor Green
 }
 
 # Verify Ollama API responsiveness
 $ollamaReady = $false
-for ($i = 1; $i -le 30; $i++) {
+for ($i = 1; $i -le $HealthTimeoutSec; $i++) {
     try {
         $resp = Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/tags" -Method Get -TimeoutSec 2 -ErrorAction Stop
         if ($resp) {
@@ -62,7 +80,7 @@ for ($i = 1; $i -le 30; $i++) {
 if (-not $ollamaReady) {
     Write-Host "`n[FAILED] Ollama did not respond on port 11434 within 30 seconds." -ForegroundColor Red
     Log-Startup "ERROR: Ollama port 11434 health check failed."
-    Read-Host "Press Enter to exit..."
+    if (-not $NonInteractive) { Read-Host "Press Enter to exit..." }
     exit 1
 }
 Write-Host "      [OK] Ollama API is responsive." -ForegroundColor Green
@@ -79,7 +97,7 @@ if (-not $jarvisListening) {
     if (-not (Test-Path $pythonExe)) {
         Write-Host "`n[FAILED] Python virtual environment not found at $pythonExe" -ForegroundColor Red
         Log-Startup "ERROR: Python virtual environment missing."
-        Read-Host "Press Enter to exit..."
+        if (-not $NonInteractive) { Read-Host "Press Enter to exit..." }
         exit 1
     }
 
@@ -94,7 +112,7 @@ if (-not $jarvisListening) {
 
 # Verify Backend responsiveness
 $backendReady = $false
-for ($i = 1; $i -le 30; $i++) {
+for ($i = 1; $i -le $HealthTimeoutSec; $i++) {
     try {
         $resp = Invoke-RestMethod -Uri "http://127.0.0.1:8000/health" -Method Get -TimeoutSec 2 -ErrorAction Stop
         if ($resp.status -eq "ok" -and $resp.service -eq "operation_jarvis_gateway") {
@@ -113,13 +131,17 @@ if (-not $backendReady) {
 if (-not $backendReady) {
     Write-Host "`n[FAILED] JARVIS Backend did not respond on port 8000 within 30 seconds." -ForegroundColor Red
     Log-Startup "ERROR: Backend port 8000 health check failed."
-    Read-Host "Press Enter to exit..."
+    if (-not $NonInteractive) { Read-Host "Press Enter to exit..." }
     exit 1
 }
 Write-Host "      [OK] Backend API is responsive." -ForegroundColor Green
 
 # --- STEP 3: Verify Tailscale Serve ---
 Write-Host "[3/4] Verifying Tailscale Serve Ingress..." -NoNewline
+$tailscaleNode = ""
+if ($SkipTailscale) {
+    Write-Host " Skipped (-SkipTailscale preserved network config)." -ForegroundColor Gray
+} else {
 $tailscaleBin = "tailscale"
 if (-not (Get-Command $tailscaleBin -ErrorAction SilentlyContinue)) {
     if (Test-Path "C:\Program Files\Tailscale\tailscale.exe") {
@@ -151,6 +173,7 @@ if (Get-Command $tailscaleBin -ErrorAction SilentlyContinue) {
     }
 } else {
     Write-Host " Skipped (Tailscale CLI not installed)." -ForegroundColor Yellow
+}
 }
 
 # --- STEP 4: Status Display ---

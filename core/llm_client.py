@@ -30,16 +30,44 @@ def select_adaptive_num_ctx(
     tools: Optional[List[Dict[str, Any]]] = None,
     max_ctx: int = 8192,
 ) -> int:
-    """Select the smallest VRAM-safe context tier (2048/4096/8192) covering prompt + output."""
-    text_chars = sum(len(str(m.get("content") or "")) for m in messages)
+    """Select the smallest VRAM-safe context tier (2048/4096/8192) covering full prompt + output."""
+    text_chars = 0
+    image_tokens = 0
+    for m in messages:
+        text_chars += len(str(m.get("content") or ""))
+        if m.get("tool_calls"):
+            text_chars += len(json.dumps(m["tool_calls"], default=str))
+        if m.get("images"):
+            image_tokens += 768 * len(m["images"])
     if tools:
         text_chars += len(json.dumps(tools, default=str))
-    est_prompt_tokens = max(64, text_chars // 3)
+    est_prompt_tokens = max(64, (text_chars // 3) + image_tokens)
     needed = est_prompt_tokens + max(64, num_predict) + 256
     for tier in (2048, 4096, 8192):
         if needed <= tier or tier >= max_ctx:
             return min(tier, max_ctx)
     return max_ctx
+
+
+def _select_safe_ollama_num_gpu() -> Optional[int]:
+    """Request full GPU offload (99) when VRAM headroom allows; otherwise let Ollama auto-fit."""
+    if os.getenv("OLLAMA_FORCE_AUTO_GPU", "0") == "1":
+        return None
+    try:
+        from core.model_lifecycle import model_lifecycle
+        gpu = model_lifecycle.get_gpu_telemetry_cached(max_age_sec=2.0)
+        if gpu.get("available"):
+            free_mib = int(gpu.get("memory_total_mib", 0)) - int(gpu.get("memory_used_mib", 0))
+            ollama_st = model_lifecycle.check_ollama_status()
+            qwen_resident = any(
+                "qwen" in str(m).lower() for m in ollama_st.get("loaded_models", [])
+            )
+            if qwen_resident or free_mib >= 5000:
+                return 99
+            return None
+    except Exception:
+        pass
+    return 99
 
 
 class LLMClientError(Exception):
@@ -301,8 +329,9 @@ class OllamaLLMClient:
             "num_ctx": adaptive_ctx,
             "num_thread": 6,
         }
-        if os.getenv("OLLAMA_FORCE_AUTO_GPU", "0") != "1":
-            options["num_gpu"] = 99
+        safe_num_gpu = _select_safe_ollama_num_gpu()
+        if safe_num_gpu is not None:
+            options["num_gpu"] = safe_num_gpu
         if seed is not None:
             options["seed"] = seed
 

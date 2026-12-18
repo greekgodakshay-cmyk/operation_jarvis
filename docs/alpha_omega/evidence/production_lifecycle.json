@@ -1,0 +1,141 @@
+{
+  "timestamp": "2026-12-18T21:37:00+0530",
+  "baseline": {
+    "port8000_pids": [],
+    "port11434_pids": [],
+    "gpu": "0, 5920",
+    "free_ram_gib": 10.645
+  },
+  "s7_dependency_failure": {
+    "run": {
+      "rc": 1,
+      "elapsed_s": 0.883,
+      "stdout_tail": "======================================================\n           OPERATION JARVIS -- WORKSTATION START       \n======================================================\n[1/4] Checking Ollama Service (Port 11434)... Starting...\n\n[FAILED] Ollama executable not found: C:\\nonexistent_alpha_omega\\ollama.exe"
+    },
+    "state": {
+      "port8000_pids": [],
+      "port11434_pids": [],
+      "gpu": "0, 5920",
+      "free_ram_gib": 10.618
+    }
+  },
+  "s1_cold_startup": {
+    "run": {
+      "rc": 0,
+      "elapsed_s": 8.327,
+      "stdout_tail": "\n======================================================\n              [ONLINE] JARVIS WORKSTATION IS READY    \n======================================================\n  * Local Host     : http://127.0.0.1:8000\n  * Dashboard      : http://127.0.0.1:8000/dashboard/\n  * Mobile PWA     : http://127.0.0.1:8000/pwa/\n  * Model Persona  : Qwen 3.5 9B (Local-First)\n  * Status         : ALL SYSTEMS OPERATIONAL\n======================================================"
+    },
+    "state": {
+      "port8000_pids": [
+        28928
+      ],
+      "port11434_pids": [
+        21840
+      ],
+      "gpu": "0, 5920",
+      "free_ram_gib": 10.365
+    },
+    "health": {
+      "ok": true,
+      "status_code": 200,
+      "latency_ms": 83.24,
+      "body": {
+        "status": "ok",
+        "service": "operation_jarvis_gateway",
+        "ollama_url": "http://127.0.0.1:11434",
+        "audit_db": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\data\\jarvis_tasks.db"
+      }
+    }
+  },
+  "s3_repeated_startup": {
+    "run": {
+      "rc": 0,
+      "elapsed_s": 1.456,
+      "stdout_tail": "\n======================================================\n              [ONLINE] JARVIS WORKSTATION IS READY    \n======================================================\n  * Local Host     : http://127.0.0.1:8000\n  * Dashboard      : http://127.0.0.1:8000/dashboard/\n  * Mobile PWA     : http://127.0.0.1:8000/pwa/\n  * Model Persona  : Qwen 3.5 9B (Local-First)\n  * Status         : ALL SYSTEMS OPERATIONAL\n======================================================"
+    },
+    "state": {
+      "port8000_pids": [
+        28928
+      ],
+      "port11434_pids": [
+        21840
+      ],
+      "gpu": "0, 5920",
+      "free_ram_gib": 10.398
+    },
+    "health": {
+      "ok": true,
+      "status_code": 200,
+      "latency_ms": 13.4,
+      "body": {
+        "status": "ok",
+        "service": "operation_jarvis_gateway",
+        "ollama_url": "http://127.0.0.1:11434",
+        "audit_db": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\data\\jarvis_tasks.db"
+      }
+    }
+  },
+  "s2_warm_startup": {
+    "run": {
+      "rc": 0,
+      "elapsed_s": 4.561,
+      "stdout_tail": "\n======================================================\n              [ONLINE] JARVIS WORKSTATION IS READY    \n======================================================\n  * Local Host     : http://127.0.0.1:8000\n  * Dashboard      : http://127.0.0.1:8000/dashboard/\n  * Mobile PWA     : http://127.0.0.1:8000/pwa/\n  * Model Persona  : Qwen 3.5 9B (Local-First)\n  * Status         : ALL SYSTEMS OPERATIONAL\n======================================================"
+    },
+    "state": {
+      "port8000_pids": [
+        29372
+      ],
+      "port11434_pids": [
+        21840
+      ],
+      "gpu": "0, 5920",
+      "free_ram_gib": 10.376
+    },
+    "health": {
+      "ok": true,
+      "status_code": 200,
+      "latency_ms": 27.58,
+      "body": {
+        "status": "ok",
+        "service": "operation_jarvis_gateway",
+        "ollama_url": "http://127.0.0.1:11434",
+        "audit_db": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\data\\jarvis_tasks.db"
+      }
+    }
+  },
+  "s4_shutdown": {
+    "run": {
+      "rc": 0,
+      "elapsed_s": 7.652,
+      "stdout_tail": "[4/4] Verifying Resource Release...\n\n======================================================\n              [STOPPED] JARVIS IS OFFLINE             \n======================================================\n  * Port 8000 (Backend)   : Released (Clean)\n  * Port 11434 (Ollama)   : Released (Clean)\n  * GPU / VRAM Resources  : Unloaded and Released\n  * Documents and Memory  : 100% Preserved on Disk\n======================================================"
+    },
+    "state": {
+      "port8000_pids": [],
+      "port11434_pids": [],
+      "gpu": "0, 5920",
+      "free_ram_gib": 10.525
+    }
+  },
+  "s5_repeated_shutdown": {
+    "run": {
+      "rc": 0,
+      "elapsed_s": 6.342,
+      "stdout_tail": "[4/4] Verifying Resource Release...\n\n======================================================\n              [STOPPED] JARVIS IS OFFLINE             \n======================================================\n  * Port 8000 (Backend)   : Released (Clean)\n  * Port 11434 (Ollama)   : Released (Clean)\n  * GPU / VRAM Resources  : Unloaded and Released\n  * Documents and Memory  : 100% Preserved on Disk\n======================================================"
+    },
+    "state": {
+      "port8000_pids": [],
+      "port11434_pids": [],
+      "gpu": "0, 5920",
+      "free_ram_gib": 10.506
+    }
+  },
+  "checks": {
+    "s7_failure_detected": true,
+    "s1_cold_startup_ok": true,
+    "s3_repeated_idempotent": true,
+    "s2_warm_reused_ollama": true,
+    "s4_clean_shutdown": true,
+    "s5_repeated_shutdown_noop": true,
+    "all_passed": true
+  }
+}

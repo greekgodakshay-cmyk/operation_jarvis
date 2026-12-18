@@ -1,0 +1,67 @@
+{
+  "timestamp": "2026-12-18T21:28:50+0530",
+  "displays": [
+    {
+      "device": "\\\\.\\DISPLAY1",
+      "primary": true,
+      "bounds": [
+        0,
+        0,
+        1536,
+        864
+      ],
+      "workArea": [
+        0,
+        0,
+        1536,
+        794
+      ]
+    }
+  ],
+  "physical_display_count": 1,
+  "initial_rect_px": [
+    735,
+    115,
+    1185,
+    193
+  ],
+  "drag1_rect_px": [
+    584,
+    195,
+    1034,
+    274
+  ],
+  "drag1_saved_dip": {
+    "x": 468,
+    "y": 156
+  },
+  "restart1_rect_px": [
+    585,
+    195,
+    1035,
+    273
+  ],
+  "drag2_rect_px": [
+    674,
+    160,
+    1124,
+    239
+  ],
+  "drag2_saved_dip": {
+    "x": 540,
+    "y": 128
+  },
+  "restart2_rect_px": [
+    675,
+    160,
+    1125,
+    238
+  ],
+  "checks": {
+    "drag1_moved": true,
+    "restart1_persisted": true,
+    "drag2_moved": true,
+    "restart2_persisted": true,
+    "all_passed": true
+  }
+}

@@ -9,20 +9,40 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from core.llm_client import select_adaptive_num_ctx
+from core.llm_client import _select_safe_ollama_num_gpu, select_adaptive_num_ctx
 from core.model_lifecycle import LifecycleState, ModelLifecycleController
 from registry.capability_registry import capability_registry
 
 
-def test_adaptive_num_ctx_tiers():
+def test_adaptive_num_ctx_tiers_and_gpu_fallback(monkeypatch):
     short = [{"role": "user", "content": "What is 6 * 7?"}]
     assert select_adaptive_num_ctx(short, num_predict=128) == 2048
+
+    with_image = [{"role": "user", "content": "Describe screen", "images": ["abc", "def"]}]
+    assert select_adaptive_num_ctx(with_image, num_predict=512) == 4096
 
     medium = [{"role": "user", "content": "word " * 1800}]
     assert select_adaptive_num_ctx(medium, num_predict=512) == 4096
 
     large = [{"role": "user", "content": "word " * 4500}]
     assert select_adaptive_num_ctx(large, num_predict=1024) == 8192
+
+    # Resource-aware num_gpu fallback when VRAM headroom is constrained
+    monkeypatch.setattr(
+        "core.model_lifecycle.model_lifecycle.get_gpu_telemetry_cached",
+        lambda max_age_sec=2.0: {"available": True, "memory_total_mib": 6141, "memory_used_mib": 2500},
+    )
+    monkeypatch.setattr(
+        "core.model_lifecycle.model_lifecycle.check_ollama_status",
+        lambda: {"running": True, "loaded_models": []},
+    )
+    assert _select_safe_ollama_num_gpu() is None
+
+    monkeypatch.setattr(
+        "core.model_lifecycle.model_lifecycle.get_gpu_telemetry_cached",
+        lambda max_age_sec=2.0: {"available": True, "memory_total_mib": 6141, "memory_used_mib": 200},
+    )
+    assert _select_safe_ollama_num_gpu() == 99
 
 
 def test_progressive_tool_disclosure_bounded_and_relevant():
@@ -94,6 +114,25 @@ def test_bonsai_ram_headroom_guard(monkeypatch, tmp_path):
     monkeypatch.setattr(ctrl, "check_bonsai_status", lambda: {"running": False, "healthy": False})
     monkeypatch.setattr(ctrl, "unload_qwen_models", lambda: True)
     monkeypatch.setattr(ctrl, "verify_vram_released", lambda target_mib=1800: True)
-    monkeypatch.setattr(ctrl, "get_host_memory", lambda: {"ram_total_gib": 24.0, "ram_available_gib": 2.1, "commit_used_gib": 21.0})
+    monkeypatch.setattr(
+        ctrl,
+        "get_gpu_telemetry",
+        lambda: {"available": True, "memory_total_mib": 6141, "memory_used_mib": 100},
+    )
+    # 6.0 GiB pre-launch RAM would pass naive 4.0 GiB check, but projected remaining is negative (-2.5 GiB)
+    monkeypatch.setattr(
+        ctrl,
+        "get_host_memory",
+        lambda: {"ram_total_gib": 24.0, "ram_available_gib": 6.0, "commit_free_gib": 14.0},
+    )
     res = ctrl.switch_to_bonsai()
-    assert res["ok"] is False and "RAM" in res["error"]
+    assert res["ok"] is False and "Projected remaining RAM" in res["error"]
+
+    # At 10.1 GiB RAM, bonsai_8192 (8.8 GiB) projects 1.3 < 1.5 GiB, while bonsai_4096 (8.5 GiB) projects 1.6 >= 1.5 GiB
+    monkeypatch.setattr(
+        ctrl,
+        "get_host_memory",
+        lambda: {"ram_total_gib": 24.0, "ram_available_gib": 10.1, "commit_free_gib": 14.0},
+    )
+    assert ctrl.evaluate_admission("bonsai_8192")["admitted"] is False
+    assert ctrl.evaluate_admission("bonsai_4096")["admitted"] is True

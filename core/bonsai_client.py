@@ -216,6 +216,8 @@ class BonsaiClient:
                 "Bonsai server is not responding on port 8080. "
                 "Ensure Bonsai inference server is active via 'jarvis-model bonsai' or 'bonsai'."
             )
+        if self.client.is_closed:
+            self.client = httpx.Client(base_url=self.base_url, timeout=self.timeout)
 
         # 1. Context Window Budget Verification
         active_ctx = self.get_context_size()

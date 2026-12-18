@@ -27,7 +27,18 @@ OLLAMA_TAGS_URL = "http://127.0.0.1:11434/api/tags"
 OLLAMA_PS_URL = "http://127.0.0.1:11434/api/ps"
 
 STATE_FILE = Path(r"C:\Users\Akshay aravind .rv\operation_jarvis\data\active_model.json")
-MIN_BONSAI_RAM_GIB = 4.0
+MIN_PROJECTED_RAM_GIB = 1.5
+MIN_PROJECTED_VRAM_MIB = 300
+
+RESOURCE_PROFILES: Dict[str, Dict[str, Any]] = {
+    "qwen_2048": {"vram_mib": 5885, "ram_gib": 1.6, "overhead_ram_gib": 0.4, "ctx": 2048},
+    "qwen_4096": {"vram_mib": 5885, "ram_gib": 1.8, "overhead_ram_gib": 0.4, "ctx": 4096},
+    "qwen_8192": {"vram_mib": 5885, "ram_gib": 2.2, "overhead_ram_gib": 0.5, "ctx": 8192},
+    "bonsai_4096": {"vram_mib": 5157, "ram_gib": 8.0, "overhead_ram_gib": 0.5, "ctx": 4096},
+    "bonsai_8192": {"vram_mib": 5331, "ram_gib": 8.3, "overhead_ram_gib": 0.5, "ctx": 8192},
+    "voice": {"vram_mib": 0, "ram_gib": 0.4, "overhead_ram_gib": 0.1, "ctx": 0},
+    "opensky": {"vram_mib": 120, "ram_gib": 0.45, "overhead_ram_gib": 0.1, "ctx": 0},
+}
 
 
 class LifecycleState(str, enum.Enum):
@@ -54,6 +65,8 @@ class ModelLifecycleController:
         self._min_switch_interval_sec = min_switch_interval_sec
         self._last_error: Optional[str] = None
         self._owned_bonsai_pid: Optional[int] = None
+        self._gpu_cache: Optional[Dict[str, Any]] = None
+        self._gpu_cache_ts: float = 0.0
 
     @contextmanager
     def track_request(self):
@@ -128,7 +141,93 @@ class ModelLifecycleController:
         return {
             "ram_total_gib": round(vm.total / (1024 ** 3), 3),
             "ram_available_gib": round(vm.available / (1024 ** 3), 3),
+            "commit_total_gib": round((vm.total + sm.total) / (1024 ** 3), 3),
             "commit_used_gib": round((vm.used + sm.used) / (1024 ** 3), 3),
+            "commit_free_gib": round(((vm.total + sm.total) - (vm.used + sm.used)) / (1024 ** 3), 3),
+        }
+
+    def get_gpu_telemetry_cached(self, max_age_sec: float = 2.0) -> Dict[str, Any]:
+        now = time.monotonic()
+        if self._gpu_cache is not None and (now - self._gpu_cache_ts) < max_age_sec:
+            return dict(self._gpu_cache)
+        snap = self.get_gpu_telemetry()
+        self._gpu_cache = dict(snap)
+        self._gpu_cache_ts = now
+        return snap
+
+    def evaluate_admission(
+        self,
+        profile_name: str,
+        min_projected_ram_gib: float = MIN_PROJECTED_RAM_GIB,
+        min_projected_vram_mib: int = MIN_PROJECTED_VRAM_MIB,
+        already_resident: bool = False,
+    ) -> Dict[str, Any]:
+        """Compute projected post-launch RAM, commit, and VRAM before admitting a heavy launch."""
+        prof = RESOURCE_PROFILES.get(profile_name)
+        if not prof:
+            return {"admitted": False, "reason": f"Unknown resource profile: {profile_name}"}
+
+        host = self.get_host_memory()
+        gpu = self.get_gpu_telemetry()
+        ram_avail = float(host.get("ram_available_gib", 0.0))
+        commit_free = float(host.get("commit_free_gib", ram_avail))
+
+        add_ram = 0.0 if already_resident else float(prof["ram_gib"]) + float(prof["overhead_ram_gib"])
+        add_vram = 0 if already_resident else int(prof["vram_mib"])
+
+        proj_ram = round(ram_avail - add_ram, 3)
+        proj_commit = round(commit_free - add_ram, 3)
+
+        if not gpu.get("available"):
+            return {
+                "admitted": False,
+                "profile": profile_name,
+                "reason": "GPU telemetry unavailable; refusing blind VRAM admission.",
+                "projected_ram_gib": proj_ram,
+            }
+
+        free_vram = int(gpu.get("memory_total_mib", 6141)) - int(gpu.get("memory_used_mib", 0))
+        proj_vram = free_vram - add_vram
+
+        if proj_ram < min_projected_ram_gib:
+            return {
+                "admitted": False,
+                "profile": profile_name,
+                "reason": (
+                    f"Projected remaining RAM too low for {profile_name}: "
+                    f"{ram_avail:.2f} - {add_ram:.2f} = {proj_ram:.2f} GiB < {min_projected_ram_gib:.2f} GiB"
+                ),
+                "projected_ram_gib": proj_ram,
+                "projected_vram_mib": proj_vram,
+            }
+        if proj_commit < min_projected_ram_gib:
+            return {
+                "admitted": False,
+                "profile": profile_name,
+                "reason": (
+                    f"Projected remaining commit headroom too low for {profile_name}: "
+                    f"{proj_commit:.2f} GiB < {min_projected_ram_gib:.2f} GiB"
+                ),
+                "projected_ram_gib": proj_ram,
+                "projected_commit_gib": proj_commit,
+            }
+        if proj_vram < min_projected_vram_mib:
+            return {
+                "admitted": False,
+                "profile": profile_name,
+                "reason": (
+                    f"Projected remaining VRAM too low for {profile_name}: "
+                    f"{free_vram} - {add_vram} = {proj_vram} MiB < {min_projected_vram_mib} MiB"
+                ),
+                "projected_ram_gib": proj_ram,
+                "projected_vram_mib": proj_vram,
+            }
+        return {
+            "admitted": True,
+            "profile": profile_name,
+            "projected_ram_gib": proj_ram,
+            "projected_commit_gib": proj_commit,
+            "projected_vram_mib": proj_vram,
         }
 
     def get_gpu_telemetry(self) -> Dict[str, Any]:
@@ -273,11 +372,13 @@ class ModelLifecycleController:
                 try:
                     response = client.get(OLLAMA_PS_URL)
                 except httpx.ConnectError as exc:
-                    cause = exc.__cause__
-                    while cause is not None:
-                        if isinstance(cause, ConnectionRefusedError):
+                    seen = set()
+                    cause: Optional[BaseException] = exc
+                    while cause is not None and id(cause) not in seen:
+                        seen.add(id(cause))
+                        if isinstance(cause, ConnectionRefusedError) or "10061" in str(cause):
                             return True
-                        cause = cause.__cause__
+                        cause = cause.__cause__ or cause.__context__
                     raise
                 response.raise_for_status()
                 names = {model["name"] for model in response.json()["models"]}
@@ -316,7 +417,12 @@ class ModelLifecycleController:
         self._set_state(LifecycleState.OFFLINE)
         return {"ok": True, "recovered": True, "previous_phase": phase}
 
-    def switch_to_bonsai(self, timeout_sec: float = 45.0, force: bool = False) -> Dict[str, Any]:
+    def switch_to_bonsai(
+        self,
+        timeout_sec: float = 45.0,
+        force: bool = False,
+        ctx_size: int = 8192,
+    ) -> Dict[str, Any]:
         """
         Serialized transition to Ternary Bonsai 2-27B:
         1. Drain active requests and enforce anti-thrash cooldown.
@@ -355,13 +461,21 @@ class ModelLifecycleController:
                 self._set_state(LifecycleState.FAILED, "Insufficient GPU headroom")
                 return {"ok": False, "active": "failed", "error": "Insufficient verified GPU headroom for Bonsai."}
 
-            host_mem = self.get_host_memory()
-            if host_mem["ram_available_gib"] < MIN_BONSAI_RAM_GIB:
-                self._set_state(LifecycleState.FAILED, "Insufficient host RAM for Bonsai")
+            target_ctx = 4096 if ctx_size <= 4096 else 8192
+            admission = self.evaluate_admission(f"bonsai_{target_ctx}")
+            if not admission.get("admitted") and target_ctx == 8192:
+                fallback_adm = self.evaluate_admission("bonsai_4096")
+                if fallback_adm.get("admitted"):
+                    logger.warning("Insufficient headroom for bonsai_8192; falling back to bonsai_4096.")
+                    target_ctx = 4096
+                    admission = fallback_adm
+            if not admission.get("admitted"):
+                self._set_state(LifecycleState.FAILED, admission.get("reason", "Insufficient projected resources"))
                 return {
                     "ok": False,
                     "active": "failed",
-                    "error": f"Insufficient physical RAM ({host_mem['ram_available_gib']:.2f} GiB < {MIN_BONSAI_RAM_GIB:.1f} GiB).",
+                    "error": admission.get("reason", "Insufficient projected RAM/VRAM for Bonsai."),
+                    "admission": admission,
                 }
 
             self._save_transition_marker("bonsai", "starting_bonsai")
@@ -369,7 +483,7 @@ class ModelLifecycleController:
 
             server_args = (
                 f'"{BONSAI_BIN}" -m "{BONSAI_MODEL_FILE}" --mmproj "{BONSAI_MMPROJ_FILE}" '
-                f'--no-mmproj-offload -ngl 46 -fa on -c 8192 -ctk q8_0 -ctv q8_0 -np 1 '
+                f'--no-mmproj-offload -ngl 46 -fa on -c {target_ctx} -ctk q8_0 -ctv q8_0 -np 1 '
                 f'--host 127.0.0.1 --port 8080 --jinja --temp 0.7 --top-p 0.95 --top-k 20 --min-p 0.05'
             )
 
