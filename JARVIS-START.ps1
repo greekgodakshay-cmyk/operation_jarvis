@@ -7,7 +7,7 @@
 
 $ErrorActionPreference = "Continue"
 
-$root = "C:\Users\Akshay aravind .rv\operation_jarvis"
+$root = $PSScriptRoot
 $logsDir = Join-Path $root "logs"
 $startupLog = Join-Path $logsDir "startup.log"
 
@@ -96,8 +96,8 @@ if (-not $jarvisListening) {
 $backendReady = $false
 for ($i = 1; $i -le 30; $i++) {
     try {
-        $resp = Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/dashboard/summary" -Method Get -TimeoutSec 2 -ErrorAction Stop
-        if ($resp -and ($resp.status -or $resp.ok)) {
+        $resp = Invoke-RestMethod -Uri "http://127.0.0.1:8000/health" -Method Get -TimeoutSec 2 -ErrorAction Stop
+        if ($resp.status -eq "ok" -and $resp.service -eq "operation_jarvis_gateway") {
             $backendReady = $true
             break
         }
@@ -107,12 +107,7 @@ for ($i = 1; $i -le 30; $i++) {
 }
 
 if (-not $backendReady) {
-    try {
-        $docsResp = Invoke-WebRequest -Uri "http://127.0.0.1:8000/docs" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
-        if ($docsResp.StatusCode -eq 200) {
-            $backendReady = $true
-        }
-    } catch {}
+    Log-Startup "No matching JARVIS health response on port 8000."
 }
 
 if (-not $backendReady) {
@@ -173,5 +168,3 @@ Write-Host "  * Model Persona  : Qwen 3.5 9B (Local-First)" -ForegroundColor Whi
 Write-Host "  * Status         : ALL SYSTEMS OPERATIONAL" -ForegroundColor Green
 Write-Host "======================================================`n" -ForegroundColor Green
 Log-Startup "JARVIS startup completed successfully."
-
-Start-Sleep -Seconds 2

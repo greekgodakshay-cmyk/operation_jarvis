@@ -138,7 +138,9 @@ class McpMemorySearchRequest(BaseModel):
 @mcp_router.post("/memory/search")
 def mcp_memory_search(req: McpMemorySearchRequest, request: Request, authorization: Optional[str] = Header(default=None)):
     _authorize(request, authorization)
-    _audit("jarvis_memory_search", {"query": req.query[:120], "limit": req.limit})
+    _audit("jarvis_memory_search", {"query_length": len(req.query), "limit": req.limit})
+    if not memory_adapter.is_available():
+        raise HTTPException(status_code=503, detail="private_memory_unavailable")
     raw_hits = memory_adapter.search(req.query, limit=req.limit)
     safe_hits = [
         {

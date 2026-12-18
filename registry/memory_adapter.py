@@ -5,6 +5,8 @@ Integrates seamlessly with existing SQLite FTS5 database, category budgets, and 
 import os
 import sys
 import re
+import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from config.settings import settings
@@ -287,21 +289,24 @@ class LazyMemoryAdapter:
 
     def __init__(self) -> None:
         self._delegate: Optional[LocalMemoryAdapter] = None
-        self._initialization_failed = False
+        self._retry_at = 0.0
+        self._init_lock = threading.Lock()
         self._working_memory: Dict[str, Dict[str, Any]] = {}
         self._session_memory: List[Dict[str, str]] = []
 
     def _get_delegate(self) -> Optional[LocalMemoryAdapter]:
         if self._delegate is not None:
             return self._delegate
-        if self._initialization_failed:
-            return None
-        try:
-            self._delegate = LocalMemoryAdapter()
-        except Exception:
-            # Do not disclose private paths or database details through API errors.
-            self._initialization_failed = True
-        return self._delegate
+        with self._init_lock:
+            if self._delegate is None and time.monotonic() >= self._retry_at:
+                try:
+                    self._delegate = LocalMemoryAdapter()
+                except Exception:
+                    self._retry_at = time.monotonic() + 30
+            return self._delegate
+
+    def is_available(self) -> bool:
+        return self._get_delegate() is not None
 
     def search(self, *args: Any, **kwargs: Any) -> List[Dict[str, Any]]:
         delegate = self._get_delegate()

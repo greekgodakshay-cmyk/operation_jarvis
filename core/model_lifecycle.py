@@ -59,10 +59,11 @@ class ModelLifecycleController:
     def check_bonsai_status(self) -> Dict[str, Any]:
         """Checks if Bonsai llama-server is active and healthy on port 8080."""
         try:
-            r = httpx.get(BONSAI_HEALTH_URL, timeout=1.5)
+            r = httpx.get(BONSAI_HEALTH_URL, timeout=1.5, trust_env=False)
             if r.status_code == 200:
                 data = r.json()
                 return {"running": True, "healthy": data.get("status") == "ok", "status": data.get("status")}
+            return {"running": True, "healthy": False, "status": f"http_{r.status_code}"}
         except Exception:
             pass
         return {"running": False, "healthy": False, "status": "offline"}
@@ -128,9 +129,12 @@ class ModelLifecycleController:
                 ($_.CommandLine -like '*C:\\AI\\Bonsai*' -or $_.ExecutablePath -like '*C:\\AI\\Bonsai*')
             } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
             """
-            subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, timeout=10)
+            result = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, timeout=10)
+            if result.returncode != 0:
+                logger.error("Bonsai process inspection or shutdown failed")
+                return False
             time.sleep(1.0)
-            return True
+            return not self.check_bonsai_status()["running"]
         except Exception as e:
             logger.error(f"Error stopping Bonsai: {e}")
             return False
@@ -138,21 +142,36 @@ class ModelLifecycleController:
     def unload_qwen_models(self) -> bool:
         """Unloads any active Qwen models from Ollama to release VRAM."""
         logger.info("Unloading Qwen models from VRAM...")
-        models_to_stop = ["qwen3.5:9b", "qwen-batman:latest", "qwen-text:latest"]
-        for m in models_to_stop:
-            try:
-                subprocess.run(["ollama", "stop", m], capture_output=True, timeout=5)
-            except Exception:
-                pass
-        time.sleep(1.0)
-        return True
+        known = {"qwen3.5:9b", "qwen-batman:latest", "qwen-text:latest"}
+        try:
+            with httpx.Client(trust_env=False, timeout=5) as client:
+                try:
+                    response = client.get(OLLAMA_PS_URL)
+                except httpx.ConnectError as exc:
+                    # A refused connection means the daemon is already stopped.
+                    cause = exc.__cause__
+                    while cause is not None:
+                        if isinstance(cause, ConnectionRefusedError):
+                            return True
+                        cause = cause.__cause__
+                    raise
+                response.raise_for_status()
+                names = {model["name"] for model in response.json()["models"]}
+                if names - known:
+                    return False
+                for name in sorted(names):
+                    client.post("http://127.0.0.1:11434/api/generate",
+                                json={"model": name, "keep_alive": 0}).raise_for_status()
+            return True
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return False
 
     def verify_vram_released(self, target_mib: int = 1500, timeout_sec: float = 12.0) -> bool:
         """Waits until GPU dedicated VRAM drops below target threshold."""
         start = time.time()
         while time.time() - start < timeout_sec:
             gpu = self.get_gpu_telemetry()
-            if gpu.get("memory_used_mib", 9999) <= target_mib:
+            if gpu.get("available") and gpu.get("memory_used_mib", 9999) <= target_mib:
                 return True
             time.sleep(0.5)
         return False
@@ -173,9 +192,14 @@ class ModelLifecycleController:
             self._save_state("bonsai")
             return {"ok": True, "active": "bonsai", "message": "Bonsai 2-27B is already online and healthy."}
 
+        if bonsai_st["running"]:
+            return {"ok": False, "active": "unready", "error": "Bonsai port is occupied but not ready."}
+
         # 1. Unload Qwen
-        self.unload_qwen_models()
-        self.verify_vram_released(target_mib=1800)
+        if not self.unload_qwen_models():
+            return {"ok": False, "active": "failed", "error": "Could not confirm Ollama residency or unload its managed models."}
+        if not self.verify_vram_released(target_mib=1800):
+            return {"ok": False, "active": "failed", "error": "Insufficient verified GPU headroom for Bonsai."}
 
         # 2. Start Bonsai via Win32_Process
         server_args = (
@@ -224,8 +248,16 @@ class ModelLifecycleController:
         logger.info("Switching active engine to Qwen 3.5 9B...")
 
         # 1. Stop Bonsai
-        self.stop_bonsai()
-        self.verify_vram_released(target_mib=1500)
+        ollama_st = self.check_ollama_status()
+        if not self.check_bonsai_status()["running"] and ollama_st.get("loaded_models"):
+            if any(name in {"qwen3.5:9b", "qwen-batman:latest", "qwen-text:latest"} for name in ollama_st["loaded_models"]):
+                self._save_state("qwen")
+                return {"ok": True, "active": "qwen", "message": "Qwen is already resident."}
+        bonsai_st = self.check_bonsai_status()
+        if bonsai_st["running"] and not self.stop_bonsai():
+            return {"ok": False, "active": "failed", "error": "Unable to stop the Bonsai service."}
+        if not self.verify_vram_released(target_mib=1500):
+            return {"ok": False, "active": "failed", "error": "Unable to verify GPU headroom for Qwen."}
 
         # 2. Check/Start Ollama
         ollama_st = self.check_ollama_status()
@@ -245,6 +277,8 @@ class ModelLifecycleController:
                 if self.check_ollama_status()["running"]:
                     break
                 time.sleep(1.0)
+            else:
+                return {"ok": False, "active": "failed", "error": "Ollama startup timed out."}
 
         self._save_state("qwen")
         return {"ok": True, "active": "qwen", "message": "Qwen 3.5 (Ollama) active. VRAM released for Qwen execution."}

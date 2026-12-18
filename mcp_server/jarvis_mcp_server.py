@@ -16,7 +16,7 @@ import httpx
 from mcp.server.mcpserver import MCPServer
 
 JARVIS_BASE_URL = "http://127.0.0.1:8000/api/v1/mcp"
-MCP_TOKEN_FILE = Path(r"C:\Users\Akshay aravind .rv\operation_jarvis\data\jarvis_mcp.token")
+MCP_TOKEN_FILE = Path(__file__).resolve().parents[1] / "data" / "jarvis_mcp.token"
 
 mcp = MCPServer("operation-jarvis")
 
@@ -33,7 +33,7 @@ def _get_token() -> str:
 def _call_jarvis(method: str, path: str, payload: Dict[str, Any] | None = None, params: Dict[str, Any] | None = None) -> Dict[str, Any]:
     headers = {"Authorization": f"Bearer {_get_token()}"}
     url = f"{JARVIS_BASE_URL}{path}"
-    with httpx.Client(timeout=120.0) as client:
+    with httpx.Client(timeout=120.0, trust_env=False, follow_redirects=False) as client:
         if method == "GET":
             resp = client.get(url, headers=headers, params=params)
         else:

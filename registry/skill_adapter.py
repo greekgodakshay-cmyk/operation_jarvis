@@ -13,6 +13,8 @@ class SkillInfo:
     def __init__(self, name: str, description: str, path: Path, content: str, source_plugin: str = "custom", compatibility: str = "both"):
         self.name = name
         self.description = description
+        self.name_terms = tuple(w for w in name.replace("-", " ").replace(":", " ").lower().split() if len(w) > 3)
+        self.description_terms = tuple(w for w in description.lower().split() if len(w) > 4)
         self.path = path
         self.content = content
         self.source_plugin = source_plugin
@@ -122,14 +124,12 @@ class SkillRegistry:
         for s in self.skills.values():
             score = 0
             # Name match
-            words = s.name.replace("-", " ").replace(":", " ").lower().split()
-            for w in words:
-                if len(w) > 3 and w in obj_lower:
+            for w in s.name_terms:
+                if w in obj_lower:
                     score += 3
             # Description match
-            desc_words = s.description.lower().split()
-            for w in desc_words:
-                if len(w) > 4 and w in obj_lower:
+            for w in s.description_terms:
+                if w in obj_lower:
                     score += 1
             if score > 0:
                 scored.append((score, s))
