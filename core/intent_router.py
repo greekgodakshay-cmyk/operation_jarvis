@@ -313,6 +313,144 @@ class IntentRouter:
                 "duration_seconds": round(time.time() - t0, 2),
             }
 
+        # 1.7. Contextual Working Memory References (v7.0)
+        from core.explorer_manager import explorer_manager
+        from core.working_context import working_context
+        from registry.gmail_adapter import gmail_adapter
+
+        if re.match(r"^(?:close\s+it|close\s+that|close\s+that\s+(?:window|folder|app))$", lower):
+            tgt = working_context.get_validated_target()
+            if tgt and tgt.get("type") == "folder":
+                res = explorer_manager.close_folder(hwnd=tgt.get("hwnd") if tgt.get("hwnd_alive") else None, folder_query=tgt.get("name"))
+                return {"ok": bool(res.get("ok")), "intent": "CONTEXT_CLOSE", "task_state": "COMPLETE" if res.get("ok") else "FAILED", "action_result": res, "reply": res.get("message") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+            if tgt and tgt.get("type") in ("app", "browser"):
+                aid = tgt.get("app_id") or tgt.get("browser_id")
+                res = app_registry.close_application(aid, hwnd=tgt.get("hwnd") if tgt.get("hwnd_alive") else None)
+                return {"ok": bool(res.get("ok")), "intent": "CONTEXT_CLOSE", "task_state": "COMPLETE" if res.get("ok") else "FAILED", "action_result": res, "reply": res.get("message") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+            return {"ok": False, "intent": "CONTEXT_CLOSE", "task_state": "FAILED", "reply": "No valid recent target window is tracked in session context."}
+
+        if re.match(r"^(?:minimize\s+it|minimize\s+that(?:\s+folder|\s+window)?)$", lower):
+            tgt = working_context.get_validated_target()
+            if tgt and tgt.get("type") == "folder":
+                res = explorer_manager.minimize_folder(hwnd=tgt.get("hwnd") if tgt.get("hwnd_alive") else None, folder_query=tgt.get("name"))
+                return {"ok": bool(res.get("ok")), "intent": "CONTEXT_MINIMIZE", "task_state": "COMPLETE" if res.get("ok") else "FAILED", "action_result": res, "reply": res.get("message") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+            if tgt and tgt.get("type") in ("app", "browser"):
+                res = app_registry.minimize_application(tgt.get("app_id") or tgt.get("browser_id"))
+                return {"ok": bool(res.get("ok")), "intent": "CONTEXT_MINIMIZE", "task_state": "COMPLETE" if res.get("ok") else "FAILED", "action_result": res, "reply": res.get("message") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+
+        if re.match(r"^(?:bring\s+(?:it|that)\s+back|restore\s+it|bring\s+back\s+the\s+(?:previous\s+)?folder(?:\s+i\s+was\s+using.*)?)$", lower):
+            tgt = working_context.get_validated_target()
+            if ("folder" in lower) or (tgt and tgt.get("type") == "folder"):
+                f_ref = working_context.last_folder or working_context.previous_folder
+                if f_ref:
+                    res = explorer_manager.restore_folder(hwnd=f_ref.get("hwnd"), folder_query=f_ref.get("name"))
+                    if not res.get("ok"):
+                        res = explorer_manager.open_folder(f_ref.get("name"))
+                    return {"ok": bool(res.get("ok")), "intent": "CONTEXT_RESTORE", "task_state": "COMPLETE" if res.get("ok") else "FAILED", "action_result": res, "reply": res.get("message") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+            if tgt and tgt.get("type") in ("app", "browser"):
+                res = app_registry.restore_application(tgt.get("app_id") or tgt.get("browser_id"), focus=True)
+                return {"ok": bool(res.get("ok")), "intent": "CONTEXT_RESTORE", "task_state": "COMPLETE" if res.get("ok") else "FAILED", "action_result": res, "reply": res.get("message") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+
+        m_same_search = re.match(r"^search\s+the\s+same\s+thing\s+in\s+(chrome|google\s+chrome|brave|edge|microsoft\s+edge|firefox)$", lower)
+        if m_same_search and working_context.last_search_query:
+            from registry.browser_adapter import browser_adapter
+            b_res = browser_adapter.search_web_in_browser(query=working_context.last_search_query, browser=m_same_search.group(1))
+            if b_res.get("ok"):
+                working_context.record_browser(b_res.get("browser_id", ""), b_res.get("app", ""), b_res.get("hwnd"), query=working_context.last_search_query, url=b_res.get("url"))
+            return {"ok": bool(b_res.get("ok")), "intent": "CONTEXT_BROWSER_SEARCH", "task_state": "COMPLETE" if b_res.get("ok") else "FAILED", "action_result": b_res, "reply": b_res.get("message") or b_res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+
+        if re.match(r"^write\s+(?:it|that|the\s+summary|the\s+report)\s+(?:in|into|to)\s+notepad$", lower) and working_context.last_result_text:
+            np_res = desktop_controller.notepad_write_text(working_context.last_result_text, append=False, reuse_existing=True, new_document=True)
+            return {"ok": bool(np_res.get("ok")), "intent": "CONTEXT_NOTEPAD_WRITE", "task_state": "COMPLETE" if np_res.get("ok") else "FAILED", "action_result": np_res, "reply": np_res.get("message") or np_res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+
+        # Email contextual follow-ups ("what did they say?", "when did they send it?", "open that email", "open the second email")
+        if re.match(r"^what\s+did\s+(?:they|he|she|it)\s+say$", lower) and working_context.last_email_ref:
+            em = working_context.last_email_ref
+            return {"ok": True, "intent": "EMAIL_FOLLOWUP", "task_state": "COMPLETE", "action_result": em, "reply": f"From {em.get('sender')}: '{em.get('subject')}' — {em.get('snippet') or 'No preview snippet available.'}", "duration_seconds": round(time.time() - t0, 2)}
+        if re.match(r"^when\s+did\s+(?:they|he|she|it)\s+send\s+it$", lower) and working_context.last_email_ref:
+            em = working_context.last_email_ref
+            return {"ok": True, "intent": "EMAIL_FOLLOWUP", "task_state": "COMPLETE", "action_result": em, "reply": f"Received at: {em.get('date') or 'unknown timestamp'} (Subject: {em.get('subject')}).", "duration_seconds": round(time.time() - t0, 2)}
+        if re.match(r"^summarize\s+that\s+reply$", lower) and (working_context.last_reply_check or working_context.last_email_ref):
+            rc = working_context.last_reply_check or {}
+            em = working_context.last_email_ref or {}
+            rep = rc.get("summary") or f"From {em.get('sender')}: {em.get('subject')} — {em.get('snippet', '')}"
+            return {"ok": True, "intent": "EMAIL_FOLLOWUP_SUMMARIZE", "task_state": "COMPLETE", "action_result": rc or em, "reply": rep, "duration_seconds": round(time.time() - t0, 2)}
+        m_open_ord = re.match(r"^open\s+(?:that\s+email|the\s+(first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?)\s+email)$", lower)
+        if m_open_ord and (working_context.last_email_ref or working_context.last_email_list):
+            ord_tok = m_open_ord.group(1)
+            ord_map = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5}
+            if ord_tok:
+                idx_n = ord_map.get(ord_tok) or int(re.sub(r"\D", "", ord_tok) or "1")
+                em = working_context.get_email_by_ordinal(idx_n)
+            else:
+                em = working_context.last_email_ref
+            if not em:
+                return {"ok": False, "intent": "EMAIL_OPEN_REF", "task_state": "FAILED", "reply": "Requested email reference is not in session context."}
+            working_context.last_email_ref = em
+            url = em.get("url") or "https://mail.google.com/mail/u/0/#inbox"
+            from registry.browser_adapter import browser_adapter
+            b_res = browser_adapter.open_url_in_browser(url, browser="chrome")
+            return {"ok": bool(b_res.get("ok")), "intent": "EMAIL_OPEN_REF", "task_state": "COMPLETE" if b_res.get("ok") else "FAILED", "action_result": {"email": em, "browser": b_res}, "reply": f"Opened email '{em.get('subject')}' in Chrome." if b_res.get("ok") else b_res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+
+        # 1.8. File Explorer Navigation & Window Switching ("go back in explorer", "go to parent folder", "list open folders", "switch to documents")
+        if re.match(r"^(?:list|show)\s+(?:open\s+)?(?:explorer\s+windows|open\s+folders|folder\s+windows)$", lower):
+            wins = explorer_manager.list_explorer_windows()
+            lines = [f"- {w['location_name'] or w['path']} (HWND {w['hwnd']}, path={w['path']}, min={w['minimized']})" for w in wins]
+            return {"ok": True, "intent": "EXPLORER_LIST", "task_state": "COMPLETE", "action_result": {"windows": wins}, "reply": "\n".join(lines) if lines else "No open File Explorer windows.", "duration_seconds": round(time.time() - t0, 2)}
+        m_exp_switch = re.match(r"^(?:switch\s+to|focus|bring\s+back|restore)\s+(?:the\s+)?(.+?)(?:\s+folder|\s+window)?$", lower)
+        if m_exp_switch and explorer_manager.is_folder_alias(m_exp_switch.group(1).strip()):
+            res = explorer_manager.restore_folder(folder_query=m_exp_switch.group(1).strip(), focus=True)
+            return {"ok": bool(res.get("ok")), "intent": "EXPLORER_SWITCH", "task_state": "COMPLETE" if res.get("ok") else "FAILED", "action_result": res, "reply": res.get("message") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+        if re.search(r"\b(?:explorer\s+tab|new\s+tab\s+in\s+explorer|in\s+a\s+new\s+explorer\s+tab)\b", lower):
+            return {"ok": False, "intent": "EXPLORER_TAB_LIMITATION", "task_state": "UNSUPPORTED", "reply": "Windows 11 Shell.Application exposes File Explorer at the window/HWND level rather than individual tabs; tab-specific targeting is not reliably supported on this Windows build. Use window-level open/focus/close instead.", "duration_seconds": round(time.time() - t0, 2)}
+        m_exp_nav = re.match(r"^(?:navigate|go)\s+(?:to\s+(?:the\s+)?)?(parent(?:\s+folder)?|up|back|forward)(?:\s+in\s+(?:file\s+explorer|explorer|the\s+folder))?$", lower)
+        if m_exp_nav:
+            act_raw = m_exp_nav.group(1).strip()
+            act = "parent" if "parent" in act_raw or act_raw == "up" else act_raw
+            res = explorer_manager.navigate_folder(act)
+            return {"ok": bool(res.get("ok")), "intent": "EXPLORER_NAVIGATE", "task_state": "COMPLETE" if res.get("ok") else "FAILED", "action_result": res, "reply": res.get("message") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+
+        # 1.9. Read-Only Canonical Gmail Commands (v7.0)
+        if re.match(r"^(?:open|launch)\s+gmail$", lower):
+            res = gmail_adapter.open_gmail()
+            return {"ok": bool(res.get("ok")), "intent": "GMAIL_OPEN", "task_state": "COMPLETE" if res.get("ok") else "BLOCKED", "action_result": res, "reply": res.get("message") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+        if re.match(r"^(?:check\s+)?gmail\s+status$", lower):
+            res = gmail_adapter.gmail_status()
+            return {"ok": True, "intent": "GMAIL_STATUS", "task_state": "COMPLETE", "action_result": res, "reply": f"Gmail mode: {res.get('active_mode')}, Chrome profile exists: {res.get('chrome_profile_exists')}, CDP port {res.get('cdp_port')} open: {res.get('cdp_open')}, API creds: {res.get('gmail_api_credentials_present')}.", "duration_seconds": round(time.time() - t0, 2)}
+        if re.search(r"\b(?:quick\s+sort|deep\s+sort|sort\s+my\s+emails?|important\s+emails?\s+require\s+my\s+attention)\b", lower):
+            mode = "deep" if ("deep" in lower or "attention" in lower or "important" in lower) else "quick"
+            res = gmail_adapter.gmail_sort(mode=mode, limit=15)
+            return {"ok": bool(res.get("ok")), "intent": f"GMAIL_SORT_{mode.upper()}", "task_state": "COMPLETE" if res.get("ok") else ("BLOCKED" if res.get("status") in ("AUTHENTICATION_REQUIRED", "BLOCKED") else "FAILED"), "action_result": res, "reply": f"Gmail {mode} sort ({res.get('total_messages', 0)} messages): {res.get('category_counts', {})}" if res.get("ok") else (res.get("error") or "Gmail sort unavailable."), "duration_seconds": round(time.time() - t0, 2)}
+        if re.search(r"\b(?:any\s+emails?\s+today|received\s+any\s+emails?\s+today|emails?\s+from\s+today)\b", lower):
+            from datetime import datetime as _dt
+            today_str = _dt.now().strftime("%Y/%m/%d")
+            res = gmail_adapter.gmail_search(after=today_str, inbox_only=True, limit=15)
+            return {"ok": bool(res.get("ok")), "intent": "GMAIL_TODAY", "task_state": "COMPLETE" if res.get("ok") else "BLOCKED", "action_result": res, "reply": f"Found {res.get('count', 0)} emails received today ({today_str})." if res.get("ok") else res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+        m_gmail_senders = re.search(r"(?:find|show|search|list)\s+(?:emails?|messages?)\s+from\s+(.+)$", lower)
+        if m_gmail_senders:
+            raw_s = m_gmail_senders.group(1).strip()
+            addrs = [a.strip() for a in re.split(r"[,;\s]+and\s+|,\s*|\s+", raw_s) if "@" in a or len(a) > 2]
+            addrs = [a for a in addrs if a not in ("these", "three", "two", "addresses", "address", "the", "this")]
+            res = gmail_adapter.gmail_search(senders=addrs[:10] if len(addrs) > 1 else None, sender=addrs[0] if len(addrs) == 1 else None, limit=15)
+            return {"ok": bool(res.get("ok")), "intent": "GMAIL_SEARCH_SENDERS", "task_state": "COMPLETE" if res.get("ok") else "BLOCKED", "action_result": res, "reply": f"Found {res.get('count', 0)} messages matching {addrs}." if res.get("ok") else res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+        m_gmail_reply = re.search(r"(?:have\s+i\s+received\s+a\s+reply\s+from|did\s+([a-z0-9._@\-]+)\s+send\s+me\s+an\s+email|did\s+.+?\s+reply\s+from|reply\s+from)\s*([a-z0-9._@\-]*)", lower)
+        if m_gmail_reply and (m_gmail_reply.group(1) or m_gmail_reply.group(2)):
+            org = (m_gmail_reply.group(1) or m_gmail_reply.group(2)).strip()
+            res = gmail_adapter.gmail_find_reply(org)
+            return {"ok": bool(res.get("ok")), "intent": "GMAIL_REPLY_CHECK", "task_state": "COMPLETE" if res.get("ok") else "BLOCKED", "action_result": res, "reply": res.get("summary") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+        m_gmail_sum = re.search(r"(?:summarize|show|list)\s+(?:my\s+)?(?:last|latest)\s+(\d+|five|ten)\s+(?:emails?|messages?)", lower)
+        if m_gmail_sum:
+            tok = m_gmail_sum.group(1)
+            n = 5 if tok == "five" else (10 if tok == "ten" else int(tok))
+            res = gmail_adapter.gmail_summarize(limit=n)
+            return {"ok": bool(res.get("ok")), "intent": "GMAIL_SUMMARIZE", "task_state": "COMPLETE" if res.get("ok") else "BLOCKED", "action_result": res, "reply": res.get("summary_text") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+        if re.search(r"\b(?:latest\s+unread\s+emails?|unread\s+emails?|unread\s+messages?)\b", lower):
+            res = gmail_adapter.gmail_list_unread(limit=10)
+            return {"ok": bool(res.get("ok")), "intent": "GMAIL_UNREAD", "task_state": "COMPLETE" if res.get("ok") else "BLOCKED", "action_result": res, "reply": f"Found {res.get('count', 0)} unread messages." if res.get("ok") else res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+        if re.search(r"\b(?:internship\s+emails?|emails?\s+about\s+internship)\b", lower):
+            res = gmail_adapter.gmail_search(keywords="internship", limit=10)
+            return {"ok": bool(res.get("ok")), "intent": "GMAIL_SEARCH_INTERNSHIP", "task_state": "COMPLETE" if res.get("ok") else "BLOCKED", "action_result": res, "reply": f"Found {res.get('count', 0)} internship messages." if res.get("ok") else res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+
         # 2. Active application query ("which application is currently active")
         if re.search(r"\b(?:which|what)\s+(?:app(?:lication)?|window|program)\s+is\s+(?:currently\s+)?(?:active|focused|in\s+focus)\b", lower):
             active = app_registry.get_active_window()
@@ -549,6 +687,14 @@ class IntentRouter:
                 images=is_images,
                 videos=is_videos,
             )
+            if b_res.get("ok"):
+                working_context.record_browser(
+                    b_res.get("browser_id", ""),
+                    b_res.get("app", ""),
+                    b_res.get("hwnd"),
+                    query=search_q,
+                    url=b_res.get("url"),
+                )
             return {
                 "ok": bool(b_res.get("ok")),
                 "intent": "BROWSER_IMAGE_SEARCH" if is_images else ("BROWSER_VIDEO_SEARCH" if is_videos else "BROWSER_SEARCH"),
@@ -581,17 +727,30 @@ class IntentRouter:
         # 6.6. Window state controls: minimize / maximize / restore / bring back / reopen / close current window
         m_win_min = re.match(r"^minimize\s+(?:the\s+)?(.+)$", lower)
         if m_win_min:
-            res = app_registry.minimize_application(m_win_min.group(1).strip())
+            target = m_win_min.group(1).strip()
+            if explorer_manager.is_folder_alias(target):
+                res = explorer_manager.minimize_folder(target)
+                return {"ok": bool(res.get("ok")), "intent": "FOLDER_MINIMIZE", "task_state": "COMPLETE" if res.get("ok") else "FAILED", "action_result": res, "reply": res.get("message") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+            res = app_registry.minimize_application(target)
             return {"ok": bool(res.get("ok")), "intent": "APP_MINIMIZE", "task_state": "COMPLETE" if res.get("ok") else "FAILED", "action_result": res, "reply": res.get("message") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
 
         m_win_max = re.match(r"^maximize\s+(?:the\s+)?(.+)$", lower)
         if m_win_max:
-            res = app_registry.maximize_application(m_win_max.group(1).strip())
+            target = m_win_max.group(1).strip()
+            if explorer_manager.is_folder_alias(target):
+                res = explorer_manager.maximize_folder(target)
+                return {"ok": bool(res.get("ok")), "intent": "FOLDER_MAXIMIZE", "task_state": "COMPLETE" if res.get("ok") else "FAILED", "action_result": res, "reply": res.get("message") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
+            res = app_registry.maximize_application(target)
             return {"ok": bool(res.get("ok")), "intent": "APP_MAXIMIZE", "task_state": "COMPLETE" if res.get("ok") else "FAILED", "action_result": res, "reply": res.get("message") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
 
         m_win_restore = re.match(r"^(?:restore|unminimize|reopen)\s+(?:the\s+)?(.+)$", lower) or re.match(r"^bring\s+(?:the\s+)?(.+?)\s+back$", lower)
         if m_win_restore:
             target = m_win_restore.group(1).strip()
+            if explorer_manager.is_folder_alias(target):
+                res = explorer_manager.restore_folder(target, focus=True)
+                if not res.get("ok"):
+                    res = explorer_manager.open_folder(target, reuse_existing=True, focus=True)
+                return {"ok": bool(res.get("ok")), "intent": "FOLDER_RESTORE", "task_state": "COMPLETE" if res.get("ok") else "FAILED", "action_result": res, "reply": res.get("message") or res.get("error"), "duration_seconds": round(time.time() - t0, 2)}
             res = app_registry.restore_application(target, focus=True)
             if not res.get("ok"):
                 res = app_registry.open_application(target, reuse_existing=True, focus=True)
@@ -670,6 +829,25 @@ class IntentRouter:
                 "duration_seconds": round(time.time() - t0, 2),
             }
 
+        # 7.6. General-Purpose Adaptive Compound Planning (v7.0 — must run before single-app launch!)
+        from core.agent_executor import build_general_plan, plan_and_execute_objective
+        _compound_plan = build_general_plan(cleaned)
+        if len(_compound_plan) >= 2:
+            exec_res = plan_and_execute_objective(cleaned)
+            return {
+                "ok": bool(exec_res.get("ok")),
+                "intent": "ADAPTIVE_COMPOUND_PLAN",
+                "task_state": exec_res.get("task_state", "PARTIAL"),
+                "task_id": exec_res.get("task_id"),
+                "ledger": exec_res.get("ledger"),
+                "action_result": exec_res,
+                "reply": (
+                    f"Completed {exec_res.get('completed_steps', 0)}/{exec_res.get('total_steps', 0)} steps "
+                    f"({exec_res.get('task_state')})."
+                ),
+                "duration_seconds": round(time.time() - t0, 2),
+            }
+
         # 8. Simple App Launch ("open chrome", "open a new calculator window", "open spotify if installed")
         m_open_new = re.match(r"^(?:open|launch|start)\s+a\s+new\s+(.+?)(?:\s+window)?$", lower)
         if m_open_new:
@@ -687,24 +865,20 @@ class IntentRouter:
         m_open = re.match(r"^(?:open|launch|start)\s+(?:my\s+)?(.+?)(?:\s+if\s+installed)?$", lower)
         if m_open:
             target = m_open.group(1).strip()
-            # Check if it's a known folder first (e.g. "open downloads")
-            folder = desktop_controller.resolve_folder(target)
-            if folder and folder.exists():
-                subprocess.Popen(
-                    [r"C:\Windows\explorer.exe", str(folder)],
-                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
-                    shell=False,
-                )
+            # Check if it's a known folder first via canonical Explorer manager (reuses window, tracks HWND)
+            if explorer_manager.is_folder_alias(target):
+                f_res = explorer_manager.open_folder(target, reuse_existing=True, focus=True)
                 return {
-                    "ok": True,
+                    "ok": bool(f_res.get("ok")),
                     "intent": "FOLDER_OPEN",
-                    "task_state": "Verified",
-                    "action_result": {"folder": str(folder)},
-                    "reply": f"Opened your {folder.name} folder.",
+                    "task_state": "COMPLETE" if f_res.get("ok") else "FAILED",
+                    "action_result": f_res,
+                    "reply": f_res.get("message") or f_res.get("error"),
                     "duration_seconds": round(time.time() - t0, 2),
                 }
             res = app_registry.open_application(target)
             if res.get("ok"):
+                working_context.record_app(res.get("app_id", target), res.get("app", target), res.get("hwnd"))
                 return {
                     "ok": True,
                     "intent": "APP_OPEN",
@@ -736,15 +910,25 @@ class IntentRouter:
                 "duration_seconds": round(time.time() - t0, 2),
             }
 
-        # 10. Close named Application ("close chrome", "close calculator")
-        m_close = re.match(r"^(?:close|quit|exit)\s+(.+)$", lower)
+        # 10. Close named Folder or Application ("close downloads", "close chrome", "close calculator")
+        m_close = re.match(r"^(?:close|quit|exit)\s+(?:the\s+)?(.+)$", lower)
         if m_close:
             target = m_close.group(1).strip()
+            if explorer_manager.is_folder_alias(target):
+                res = explorer_manager.close_folder(target)
+                return {
+                    "ok": bool(res.get("ok")),
+                    "intent": "FOLDER_CLOSE",
+                    "task_state": "COMPLETE" if res.get("ok") else "FAILED",
+                    "action_result": res,
+                    "reply": res.get("message") or res.get("error"),
+                    "duration_seconds": round(time.time() - t0, 2),
+                }
             res = app_registry.close_application(target)
             return {
                 "ok": res.get("ok", False),
                 "intent": "APP_CLOSE",
-                "task_state": "Verified" if res.get("ok") else "Failed",
+                "task_state": "COMPLETE" if res.get("ok") else "FAILED",
                 "action_result": res,
                 "reply": res.get("message") or res.get("error"),
                 "duration_seconds": round(time.time() - t0, 2),

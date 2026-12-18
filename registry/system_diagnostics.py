@@ -179,6 +179,7 @@ def tool_windows_diagnostics(
                 vram_info = {
                     "used_mib": used_mib,
                     "free_mib": free_mib,
+                    "reserved_mib": gt.get("memory_reserved_mib"),
                     "total_mib": total_mib,
                     "used_mb": used_mib,
                     "free_mb": free_mib,

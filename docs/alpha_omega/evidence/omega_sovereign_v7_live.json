@@ -1,0 +1,121 @@
+{
+  "timestamp": "2026-12-19T01:15:15",
+  "results": {
+    "S01": {
+      "status": "VERIFIED",
+      "detail": "h1=3475402, h2=3475402, reused=True"
+    },
+    "S02": {
+      "status": "VERIFIED",
+      "detail": "Minimized Downloads folder window."
+    },
+    "S03": {
+      "status": "VERIFIED",
+      "detail": "Restored Downloads folder window."
+    },
+    "S04": {
+      "status": "VERIFIED",
+      "detail": "dl=3475402, doc=919532"
+    },
+    "S05": {
+      "status": "VERIFIED",
+      "detail": "dl_closed=True, doc_still_open=True"
+    },
+    "S06": {
+      "status": "VERIFIED",
+      "detail": "up=Explorer navigated parent: C:\\Users\\Akshay aravind .rv\\OneDrive; back=Explorer navigated back: C:\\Users\\Akshay aravind .rv\\OneDrive\\Documents"
+    },
+    "S07": {
+      "status": "VERIFIED",
+      "detail": "Closed File Explorer window 'Documents' (no files modified or deleted)."
+    },
+    "S08": {
+      "status": "VERIFIED",
+      "detail": "Downloads 43->43, Documents 24->24"
+    },
+    "S09": {
+      "status": "VERIFIED",
+      "detail": "Gmail mode: chrome_profile_ready, Chrome profile exists: True, CDP port 9222 open: False, API creds: False."
+    },
+    "S10": {
+      "status": "VERIFIED",
+      "detail": "synthetic_count=5"
+    },
+    "S11": {
+      "status": "VERIFIED",
+      "detail": "total=5"
+    },
+    "S12": {
+      "status": "VERIFIED",
+      "detail": "unread=3"
+    },
+    "S13": {
+      "status": "VERIFIED",
+      "detail": "count=1"
+    },
+    "S14": {
+      "status": "VERIFIED",
+      "detail": "count=2"
+    },
+    "S15": {
+      "status": "VERIFIED",
+      "detail": "count=4"
+    },
+    "S16": {
+      "status": "VERIFIED",
+      "detail": "HUMAN_REPLY"
+    },
+    "S17": {
+      "status": "VERIFIED",
+      "detail": "PROMOTIONAL"
+    },
+    "S18": {
+      "status": "VERIFIED",
+      "detail": "thread_msgs=2"
+    },
+    "S19": {
+      "status": "VERIFIED",
+      "detail": "{'urgent': 2, 'internship': 1, 'requires_action': 1, 'informational': 1}"
+    },
+    "S20": {
+      "status": "VERIFIED",
+      "detail": "threads=4, deadlines=2"
+    },
+    "S21": {
+      "status": "VERIFIED",
+      "detail": "query=from:nobody@nonexistent.invalid -in:spam -in:trash, count=0"
+    },
+    "S22": {
+      "status": "VERIFIED",
+      "detail": "From Meta Support: 'Re: Appeal #99182' \u2014 We reviewed your appeal. Your account has been restored. Please confirm by Dec "
+    },
+    "S23": {
+      "status": "VERIFIED",
+      "detail": "read_only=True across sort/search/reply"
+    },
+    "S24": {
+      "status": "VERIFIED",
+      "detail": "2/2 (COMPLETE)"
+    },
+    "S25": {
+      "status": "VERIFIED",
+      "detail": "3/3 (COMPLETE)"
+    },
+    "S26": {
+      "status": "VERIFIED",
+      "detail": "Completed 4/4 steps (COMPLETE)."
+    },
+    "S28": {
+      "status": "VERIFIED",
+      "detail": "2/2 (COMPLETE)"
+    },
+    "S29": {
+      "status": "VERIFIED",
+      "detail": "2/2 (COMPLETE)"
+    },
+    "S33": {
+      "status": "VERIFIED",
+      "detail": "quarantined=1"
+    }
+  }
+}

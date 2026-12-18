@@ -499,6 +499,98 @@ class CapabilityRegistry:
             handler=tool_find_largest_files
         ))
 
+        # Universal File Explorer lifecycle tools (v7.0)
+        from core.explorer_manager import explorer_manager
+        self.register(Capability(
+            name="explorer_list_windows",
+            description="List open Windows File Explorer windows with HWND, folder path, and minimized/maximized state.",
+            parameters={"type": "object", "properties": {}, "required": []},
+            permission_level=PermissionLevel.LEVEL_1_SAFE,
+            handler=lambda: {"ok": True, "windows": explorer_manager.list_explorer_windows()},
+        ))
+        self.register(Capability(
+            name="explorer_folder_action",
+            description="Open, focus, minimize, maximize, restore, close, or navigate back/forward/parent on a specific File Explorer folder window (never deletes files or kills explorer.exe).",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "description": "open|minimize|maximize|restore|close|back|forward|parent|refresh"},
+                    "folder": {"type": "string", "description": "Folder alias (Downloads, Documents, Desktop, etc.) or path"},
+                    "new_window": {"type": "boolean", "default": False},
+                },
+                "required": ["action"],
+            },
+            permission_level=PermissionLevel.LEVEL_1_SAFE,
+            handler=lambda action, folder=None, new_window=False: (
+                explorer_manager.open_folder(folder or "This PC", reuse_existing=not new_window, new_window=new_window) if action == "open"
+                else explorer_manager.minimize_folder(folder) if action == "minimize"
+                else explorer_manager.maximize_folder(folder) if action == "maximize"
+                else explorer_manager.restore_folder(folder) if action == "restore"
+                else explorer_manager.close_folder(folder) if action == "close"
+                else explorer_manager.navigate_folder(action, folder)
+            ),
+        ))
+
+        # Canonical Read-Only Gmail Intelligence tools (v7.0)
+        from registry.gmail_adapter import gmail_adapter
+        self.register(Capability(
+            name="gmail_status",
+            description="Check authorized Gmail retrieval backend status (Chrome CDP profile / Gmail API credentials).",
+            parameters={"type": "object", "properties": {}, "required": []},
+            permission_level=PermissionLevel.LEVEL_1_SAFE,
+            handler=gmail_adapter.gmail_status,
+        ))
+        self.register(Capability(
+            name="gmail_search",
+            description="Read-only structured Gmail search by sender, senders, subject, keywords, date range, unread, or inbox scope.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "keywords": {"type": "string"},
+                    "sender": {"type": "string"},
+                    "senders": {"type": "array", "items": {"type": "string"}},
+                    "subject": {"type": "string"},
+                    "after": {"type": "string"},
+                    "before": {"type": "string"},
+                    "newer_than": {"type": "string"},
+                    "unread_only": {"type": "boolean", "default": False},
+                    "inbox_only": {"type": "boolean", "default": False},
+                    "limit": {"type": "integer", "default": 10},
+                },
+                "required": [],
+            },
+            permission_level=PermissionLevel.LEVEL_1_SAFE,
+            handler=gmail_adapter.gmail_search,
+        ))
+        self.register(Capability(
+            name="gmail_find_reply",
+            description="Determine whether a genuine reply, support-case update, acknowledgment, automated notification, or promo arrived from an organization/sender.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "org_or_sender": {"type": "string"},
+                    "case_keywords": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["org_or_sender"],
+            },
+            permission_level=PermissionLevel.LEVEL_1_SAFE,
+            handler=gmail_adapter.gmail_find_reply,
+        ))
+        self.register(Capability(
+            name="gmail_sort",
+            description="Read-only Quick Sort or Deep Sort email classification, deadline extraction, and action-item report (never modifies Gmail).",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "mode": {"type": "string", "description": "quick or deep", "default": "quick"},
+                    "limit": {"type": "integer", "default": 15},
+                },
+                "required": [],
+            },
+            permission_level=PermissionLevel.LEVEL_1_SAFE,
+            handler=gmail_adapter.gmail_sort,
+        ))
+
         self.register(Capability(
             name="git_diff",
             description="Inspect git diff of working tree or staged changes.",

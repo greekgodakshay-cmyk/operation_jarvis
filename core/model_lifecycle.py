@@ -137,13 +137,17 @@ class ModelLifecycleController:
 
     def get_host_memory(self) -> Dict[str, Any]:
         vm = psutil.virtual_memory()
-        sm = psutil.swap_memory()
+        try:
+            sm = psutil.swap_memory()
+            sm_total, sm_used = sm.total, sm.used
+        except Exception:
+            sm_total, sm_used = 0, 0
         return {
             "ram_total_gib": round(vm.total / (1024 ** 3), 3),
             "ram_available_gib": round(vm.available / (1024 ** 3), 3),
-            "commit_total_gib": round((vm.total + sm.total) / (1024 ** 3), 3),
-            "commit_used_gib": round((vm.used + sm.used) / (1024 ** 3), 3),
-            "commit_free_gib": round(((vm.total + sm.total) - (vm.used + sm.used)) / (1024 ** 3), 3),
+            "commit_total_gib": round((vm.total + sm_total) / (1024 ** 3), 3),
+            "commit_used_gib": round((vm.used + sm_used) / (1024 ** 3), 3),
+            "commit_free_gib": round(((vm.total + sm_total) - (vm.used + sm_used)) / (1024 ** 3), 3),
         }
 
     def get_gpu_telemetry_cached(self, max_age_sec: float = 2.0) -> Dict[str, Any]:
@@ -237,23 +241,25 @@ class ModelLifecycleController:
         try:
             cmd = [
                 "nvidia-smi",
-                "--query-gpu=name,memory.used,memory.free,memory.total,utilization.gpu,temperature.gpu",
+                "--query-gpu=name,memory.used,memory.free,memory.total,memory.reserved,utilization.gpu,temperature.gpu",
                 "--format=csv,noheader,nounits",
             ]
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
             if res.returncode == 0 and res.stdout.strip():
                 parts = [p.strip() for p in res.stdout.strip().split(",")]
-                if len(parts) >= 6:
+                if len(parts) >= 7:
                     used = int(parts[1])
                     free = int(parts[2])
                     total = int(parts[3])
-                    util = int(parts[4])
-                    temp = int(parts[5])
+                    reserved = int(parts[4]) if parts[4].isdigit() else None
+                    util = int(parts[5])
+                    temp = int(parts[6])
                     return {
                         "gpu_name": parts[0],
                         "memory_used_mib": used,
                         "memory_free_mib": free,
                         "memory_total_mib": total,
+                        "memory_reserved_mib": reserved,
                         "gpu_utilization_pct": util,
                         "utilization_percent": util,
                         "temperature_c": temp,
