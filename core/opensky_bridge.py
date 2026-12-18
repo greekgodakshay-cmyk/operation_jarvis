@@ -337,14 +337,15 @@ class OpenSkyBridge:
         import psutil
         opensky_procs = []
         whisper_procs = []
-        for p in psutil.process_iter(["pid", "name", "cmdline"]):
+        for p in psutil.process_iter(["pid", "name"]):
             try:
                 name = (p.info.get("name") or "").lower()
-                cmd = " ".join(p.info.get("cmdline") or [])
                 if name == "opensky.exe":
                     opensky_procs.append(p.info["pid"])
-                elif "whisper_server.py" in cmd:
-                    whisper_procs.append(p.info["pid"])
+                elif name.startswith("python"):
+                    cmd = " ".join(p.cmdline() or [])
+                    if "whisper_server.py" in cmd:
+                        whisper_procs.append(p.info["pid"])
             except Exception:
                 continue
 
@@ -490,14 +491,19 @@ class OpenSkyBridge:
             if not sw.get("ok"):
                 raise RuntimeError("Local Ollama service could not be started.")
 
+        has_images = any(bool(m.get("images")) for m in ollama_msgs)
         payload: Dict[str, Any] = {
             "model": "qwen3.5:9b",
             "stream": False,
             "think": False,
+            "keep_alive": "10m",
             "messages": ollama_msgs,
             "options": {
                 "temperature": 0.0 if has_tools else 0.2,
                 "num_predict": 384 if has_tools else 512,
+                "num_ctx": 4096 if (has_images or len(ollama_msgs) > 6) else 2048,
+                "num_gpu": 99,
+                "num_thread": 6,
             },
         }
         if has_tools:

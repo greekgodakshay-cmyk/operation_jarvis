@@ -64,11 +64,16 @@ class DynamicPlanner:
         relevant_skills = skill_registry.find_relevant_skills(objective, max_count=2)
         skill_context = "\n".join([f"- Skill '{s.name}': {s.description}" for s in relevant_skills])
 
-        # 3. Available tools summary (compact representation to conserve context budget)
-        tools_summary = "\n".join([
-            f"- {t['name']} (Level {t['permission_level']}): {t['description']}"
-            for t in capability_registry.list_tools()[:25]
-        ])
+        # 3. Progressive tool disclosure (top relevant tools instead of dumping arbitrary slice)
+        relevant_tool_defs = capability_registry.find_relevant_tools(objective, limit=10)
+        tool_lines = []
+        for t_def in relevant_tool_defs:
+            fn = t_def.get("function", {})
+            t_name = fn.get("name", "")
+            cap = capability_registry.get_tool(t_name)
+            perm = cap.permission_level.value if cap else 1
+            tool_lines.append(f"- {t_name} (Level {perm}): {fn.get('description', '')}")
+        tools_summary = "\n".join(tool_lines)
 
         # 4. Authoritative temporal context
         temporal_prompt = get_temporal_context_prompt()

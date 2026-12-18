@@ -48,8 +48,8 @@ class SkillRegistry:
                 for skill_md in plugin_dir.rglob("SKILL.md"):
                     # Folder holding this SKILL.md
                     folder = skill_md.parent
-                    # Avoid nested references or test folders if named tests
-                    if "tests" in folder.parts or "node_modules" in folder.parts or ".git" in folder.parts:
+                    # Avoid nested test, VCS, or agent-harness mirror folders inside the same plugin
+                    if any(p in folder.parts for p in ("tests", "node_modules", ".git", ".openclaw", ".claude")):
                         continue
                     self._load_skill(folder.name, skill_md, source_plugin=plugin_name)
 

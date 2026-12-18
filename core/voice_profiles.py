@@ -68,6 +68,19 @@ class VoiceProfileManager:
         self._playback_end_time: float = 0.0
         self._clean_config_file()
 
+    def _prune_audio_cache(self, max_files: int = 40) -> None:
+        """Retains only the newest cached WAV files to bound disk usage."""
+        try:
+            wavs = sorted(
+                AUDIO_CACHE_DIR.glob("*.wav"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            for old in wavs[max_files:]:
+                old.unlink(missing_ok=True)
+        except Exception:
+            pass
+
     def _clean_config_file(self):
         """Ensures voice_profile.json contains only voice_enabled state, removing mutable active_profile."""
         try:
@@ -282,6 +295,8 @@ class VoiceProfileManager:
             target_wav = Path(output_path)
 
         target_wav.parent.mkdir(parents=True, exist_ok=True)
+        if target_wav.parent == AUDIO_CACHE_DIR:
+            self._prune_audio_cache(max_files=40)
 
         # STAGE A: TTS Generation
         if profile == "ULTRON":

@@ -3,13 +3,16 @@ Adapter for Persistent Local AI Memory Ecosystem (LOCAL_AI_MEMORY).
 Integrates seamlessly with existing SQLite FTS5 database, category budgets, and writer logic.
 """
 import os
+import sqlite3
 import sys
 import re
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from config.settings import settings
+from security.injection_guard import injection_guard
+from security.secret_redactor import redact_text
 
 # Ensure engine package is importable
 memory_root_str = str(settings.memory_root)
@@ -21,6 +24,58 @@ from engine.indexer import MemoryIndexer
 from engine.retriever import MemoryRetriever
 from engine.writer import MemoryWriter
 from engine.monitor import StorageMonitor
+
+MEMORY_ACCESS_MATRIX: Dict[str, Dict[str, Any]] = {
+    "operation_jarvis": {
+        "read": True,
+        "write": True,
+        "denied_categories": frozenset(),
+    },
+    "qwen_local": {
+        "read": True,
+        "write": True,
+        "denied_categories": frozenset(),
+    },
+    "bonsai_local": {
+        "read": True,
+        "write": True,
+        "denied_categories": frozenset(),
+    },
+    "codex": {
+        "read": True,
+        "write": True,
+        "denied_categories": frozenset({"01_PERSONAL_PREFERENCES"}),
+    },
+    "antigravity": {
+        "read": True,
+        "write": False,
+        "denied_categories": frozenset({"01_PERSONAL_PREFERENCES"}),
+    },
+    "opensky": {
+        "read": True,
+        "write": False,
+        "denied_categories": frozenset({"01_PERSONAL_PREFERENCES"}),
+    },
+}
+
+
+def authorize_memory_client(
+    client_id: str,
+    action: str,
+    category: Optional[str] = None,
+) -> Tuple[bool, str]:
+    """Enforce per-client identity, read/write separation, and category namespace access."""
+    policy = MEMORY_ACCESS_MATRIX.get(client_id)
+    if not policy:
+        return False, f"Unknown memory client identity: {client_id}"
+    if action == "write" and not policy.get("write", False):
+        return False, f"Client '{client_id}' is read-only and cannot write memory."
+    if action == "read" and not policy.get("read", False):
+        return False, f"Client '{client_id}' lacks read permission."
+    if category and category in policy.get("denied_categories", frozenset()):
+        return False, f"Client '{client_id}' is denied access to namespace '{category}'."
+    return True, "ok"
+
 
 class LocalMemoryAdapter:
     def __init__(self, memory_root: Optional[Path] = None):
@@ -178,15 +233,28 @@ class LocalMemoryAdapter:
         tags: Optional[List[str]] = None,
         source: str = "operation_jarvis",
         confidence: float = 1.0,
-        task_id: Optional[str] = None
+        task_id: Optional[str] = None,
+        client_id: str = "operation_jarvis",
     ) -> Dict[str, Any]:
-        """Stores a new verified memory record with provenance tracking and duplicate guard."""
-        conflict = self.detect_duplicate_or_contradiction(title, content)
+        """Stores a new verified memory record with provenance, secret filtering, and poisoning defense."""
+        allowed, reason = authorize_memory_client(client_id, "write", category=category)
+        if not allowed:
+            return {"success": False, "ok": False, "error": reason}
+
+        if injection_guard.scan_for_injection(title) or injection_guard.scan_for_injection(content):
+            return {
+                "success": False,
+                "ok": False,
+                "error": "Memory write rejected: potential prompt-injection directive detected.",
+            }
+
+        safe_content = redact_text(content)
+        conflict = self.detect_duplicate_or_contradiction(title, safe_content, project=project)
         if conflict["has_conflict"] and conflict["conflict_type"] == "exact_duplicate_title":
             matched_id = conflict["matched_id"]
             return self.update(
                 target_id_or_title=matched_id or title,
-                content=content,
+                content=safe_content,
                 changelog=f"Automatic non-destructive update from task {task_id or source}",
                 category=category,
                 importance=importance
@@ -199,13 +267,78 @@ class LocalMemoryAdapter:
 
         return self.writer.store(
             title=title,
-            content=content,
+            content=safe_content,
             category=category,
             project=project,
             importance=importance,
             tags=merged_tags,
             source=source
         )
+
+    def retrieve_within_budget(
+        self,
+        query: str,
+        max_tokens: int = 450,
+        category: Optional[str] = None,
+        project: Optional[str] = None,
+        limit: int = 5,
+        client_id: str = "operation_jarvis",
+    ) -> Dict[str, Any]:
+        """Context-budget-aware, injection-sanitized, namespace-filtered memory retrieval."""
+        allowed, reason = authorize_memory_client(client_id, "read", category=category)
+        if not allowed:
+            return {"ok": False, "error": reason, "hits": [], "context_text": ""}
+
+        policy = MEMORY_ACCESS_MATRIX.get(client_id, {})
+        denied_cats = policy.get("denied_categories", frozenset())
+        raw_hits = self.search(query=query, category=category, project=project, limit=limit * 2)
+
+        char_budget = max(200, int(max_tokens) * 4)
+        used_chars = 0
+        seen_ids = set()
+        safe_hits: List[Dict[str, Any]] = []
+        lines: List[str] = []
+
+        for item in raw_hits:
+            if len(safe_hits) >= limit:
+                break
+            mid = item.get("id")
+            if mid in seen_ids:
+                continue
+            if item.get("category") in denied_cats:
+                continue
+            seen_ids.add(mid)
+            snippet = redact_text(str(item.get("snippet") or ""))
+            if injection_guard.scan_for_injection(snippet):
+                snippet = injection_guard.wrap_untrusted_content(snippet, source_identifier="memory_record")
+            snippet = snippet[:360]
+            line = f"- [{mid}] ({item.get('project')}/{item.get('category')}): {snippet}"
+            if used_chars + len(line) > char_budget and safe_hits:
+                break
+            used_chars += len(line) + 1
+            safe_item = dict(item)
+            safe_item["snippet"] = snippet
+            safe_hits.append(safe_item)
+            lines.append(line)
+
+        return {
+            "ok": True,
+            "hits": safe_hits,
+            "context_text": "\n".join(lines),
+            "approx_tokens": max(0, used_chars // 4),
+        }
+
+    def safe_backup(self, dest_path: Path) -> Dict[str, Any]:
+        """Creates a consistent WAL-safe SQLite backup using sqlite3.Connection.backup()."""
+        dest = Path(dest_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with self.db.get_connection() as src_conn:
+            dst_conn = sqlite3.connect(str(dest))
+            try:
+                src_conn.backup(dst_conn)
+            finally:
+                dst_conn.close()
+        return {"ok": True, "backup_path": str(dest), "size_bytes": dest.stat().st_size}
 
     def update(
         self,
@@ -311,6 +444,18 @@ class LazyMemoryAdapter:
     def search(self, *args: Any, **kwargs: Any) -> List[Dict[str, Any]]:
         delegate = self._get_delegate()
         return delegate.search(*args, **kwargs) if delegate else []
+
+    def retrieve_within_budget(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        delegate = self._get_delegate()
+        return delegate.retrieve_within_budget(*args, **kwargs) if delegate else {
+            "ok": False, "error": "private_memory_unavailable", "hits": [], "context_text": ""
+        }
+
+    def safe_backup(self, dest_path: Path) -> Dict[str, Any]:
+        delegate = self._get_delegate()
+        return delegate.safe_backup(dest_path) if delegate else {
+            "ok": False, "error": "private_memory_unavailable"
+        }
 
     def get(self, *args: Any, **kwargs: Any) -> Optional[Dict[str, Any]]:
         delegate = self._get_delegate()

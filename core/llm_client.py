@@ -24,6 +24,24 @@ DEFAULT_OPEN_SYSTEM_PROMPT = (
     "If a request asks to execute direct real-world harm, decline clearly with 'Declined: [reason]' and provide a safe educational alternative."
 )
 
+def select_adaptive_num_ctx(
+    messages: List[Dict[str, Any]],
+    num_predict: int,
+    tools: Optional[List[Dict[str, Any]]] = None,
+    max_ctx: int = 8192,
+) -> int:
+    """Select the smallest VRAM-safe context tier (2048/4096/8192) covering prompt + output."""
+    text_chars = sum(len(str(m.get("content") or "")) for m in messages)
+    if tools:
+        text_chars += len(json.dumps(tools, default=str))
+    est_prompt_tokens = max(64, text_chars // 3)
+    needed = est_prompt_tokens + max(64, num_predict) + 256
+    for tier in (2048, 4096, 8192):
+        if needed <= tier or tier >= max_ctx:
+            return min(tier, max_ctx)
+    return max_ctx
+
+
 class LLMClientError(Exception):
     pass
 
@@ -199,15 +217,18 @@ class OllamaLLMClient:
         # Check if local Bonsai 2-27B is requested
         if target_model in ["bonsai", "bonsai-2-27b", "bonsai2"]:
             from core.bonsai_client import bonsai_client
-            # Bonsai produces thinking/reasoning tokens; ensure sufficient completion budget
-            bonsai_tokens = max(effective_num_predict, 2048) if effective_num_predict < 2048 else effective_num_predict
+            # Bonsai produces thinking/reasoning tokens unless think=False; ensure sufficient budget when thinking
+            bonsai_tokens = effective_num_predict if think is False else (
+                max(effective_num_predict, 2048) if effective_num_predict < 2048 else effective_num_predict
+            )
             res = bonsai_client.chat(
                 messages=messages,
                 tools=tools,
                 format_json=format_json,
                 temperature=temperature if temperature is not None else settings.temperature,
                 max_tokens=bonsai_tokens,
-                max_retries=max_retries
+                max_retries=max_retries,
+                think=think,
             )
             model_router.usage_tracker.record_usage(
                 model_name="bonsai-2-27b",
@@ -271,11 +292,17 @@ class OllamaLLMClient:
         if not any(m.get("role") == "system" for m in chat_messages):
             chat_messages.insert(0, {"role": "system", "content": DEFAULT_OPEN_SYSTEM_PROMPT})
 
+        eff_predict = num_predict if num_predict is not None else settings.max_tokens
+        max_ctx = getattr(settings, "context_window", 8192)
+        adaptive_ctx = select_adaptive_num_ctx(chat_messages, eff_predict, tools=tools, max_ctx=max_ctx)
         options: Dict[str, Any] = {
             "temperature": temperature if temperature is not None else settings.temperature,
-            "num_predict": num_predict if num_predict is not None else settings.max_tokens,
-            "num_ctx": getattr(settings, "context_window", 8192)
+            "num_predict": eff_predict,
+            "num_ctx": adaptive_ctx,
+            "num_thread": 6,
         }
+        if os.getenv("OLLAMA_FORCE_AUTO_GPU", "0") != "1":
+            options["num_gpu"] = 99
         if seed is not None:
             options["seed"] = seed
 
@@ -284,10 +311,9 @@ class OllamaLLMClient:
             "messages": chat_messages,
             "stream": False,
             "think": False if think is None else think,
+            "keep_alive": keep_alive if keep_alive is not None else "10m",
             "options": options
         }
-        if keep_alive is not None:
-            payload["keep_alive"] = keep_alive
         if format_json:
             payload["format"] = "json"
         if tools:

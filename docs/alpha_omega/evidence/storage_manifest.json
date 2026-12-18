@@ -1,0 +1,100 @@
+{
+  "policy": "INVENTORY_ONLY_DEMO_FREEZE",
+  "physical_bytes_reclaimed": 0,
+  "footprints": {
+    "C:\\AI\\Bonsai": {
+      "bytes": 8677155229,
+      "gib": 8.081
+    },
+    "C:\\AI\\Opensky": {
+      "bytes": 787550024,
+      "gib": 0.733
+    },
+    "C:\\AI\\Backups": {
+      "bytes": 21305213,
+      "gib": 0.02
+    },
+    "C:\\Users\\Akshay aravind .rv\\operation_jarvis": {
+      "bytes": 2340680602,
+      "gib": 2.18
+    },
+    "C:\\Users\\Akshay aravind .rv\\LOCAL_AI_MEMORY": {
+      "bytes": 1459304054,
+      "gib": 1.359
+    },
+    "C:\\Users\\Akshay aravind .rv\\.ollama\\models": {
+      "bytes": 6550848431,
+      "gib": 6.101
+    }
+  },
+  "candidates": [
+    {
+      "id": "S-001",
+      "candidate_path": "C:\\AI\\Backups",
+      "canonical_path": "N/A (pre-change backups)",
+      "hash": "directory_or_multi_file",
+      "dependency_evidence": "Verify rollback no longer needed post-demo",
+      "recovery_method": "Keep until post-demo signoff",
+      "expected_physical_bytes": 21305213,
+      "expected_physical_mib": 20.32,
+      "risk": "medium"
+    },
+    {
+      "id": "S-002",
+      "candidate_path": "49 *.bak* files in operation_jarvis",
+      "canonical_path": "Git history (HEAD 7aa01a3)",
+      "hash": "multiple_files",
+      "dependency_evidence": "Superseded backup files; Git tracks canonical source",
+      "recovery_method": "git show HEAD:<file>",
+      "expected_physical_bytes": 932109,
+      "expected_physical_mib": 0.89,
+      "risk": "low",
+      "sample_paths": [
+        "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\api\\app.py.bak_phase1",
+        "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\api\\app.py.bak_stabilization_20261107_195531",
+        "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\api\\mobile_adapter.py.bak_stabilization_20261107_195531",
+        "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\backup_upload_task\\app.js.bak",
+        "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\backup_upload_task\\app.py.bak",
+        "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\backup_upload_task\\doc_intelligence.py.bak",
+        "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\backup_upload_task\\index.html.bak",
+        "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\backup_upload_task\\mobile_adapter.py.bak",
+        "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\backup_upload_task\\style.css.bak",
+        "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\cli\\jarvis_cli.py.bak_v2_20261117"
+      ]
+    },
+    {
+      "id": "S-003",
+      "candidate_path": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.attack_runs",
+      "canonical_path": "N/A (disposable attack verification runs)",
+      "hash": "directory_or_multi_file",
+      "dependency_evidence": "Regenerated cleanly on each run_attacks.py run",
+      "recovery_method": "Re-run run_attacks.py",
+      "expected_physical_bytes": 2255687,
+      "expected_physical_mib": 2.15,
+      "risk": "low"
+    },
+    {
+      "id": "S-004",
+      "candidate_path": "C:\\AI\\Bonsai\\models\\bonsai2-gguf\\27B\\.cache",
+      "canonical_path": "C:\\AI\\Bonsai\\models\\bonsai2-gguf\\27B\\Ternary-Bonsai-2-27B-PQ2_0.gguf",
+      "hash": "directory_or_multi_file",
+      "dependency_evidence": "HuggingFace download metadata cache",
+      "recovery_method": "Re-created by huggingface-cli if needed",
+      "expected_physical_bytes": 3081,
+      "expected_physical_mib": 0.0,
+      "risk": "low"
+    },
+    {
+      "id": "S-005",
+      "candidate_path": "C:\\Users\\Akshay aravind .rv\\LOCAL_AI_MEMORY\\08_BACKUPS",
+      "canonical_path": "C:\\Users\\Akshay aravind .rv\\LOCAL_AI_MEMORY\\07_MEMORY_INDEX\\memory.db",
+      "hash": "directory_or_multi_file",
+      "dependency_evidence": "Historical DB backups",
+      "recovery_method": "Use sqlite3 safe_backup",
+      "expected_physical_bytes": 42220666,
+      "expected_physical_mib": 40.26,
+      "risk": "medium"
+    }
+  ],
+  "total_reclaimable_mib": 63.63
+}

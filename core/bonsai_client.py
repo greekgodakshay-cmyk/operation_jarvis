@@ -204,7 +204,8 @@ class BonsaiClient:
         stream: bool = False,
         stream_callback: Optional[Any] = None,
         max_retries: int = 3,
-        raw_chunk_callback: Optional[Any] = None
+        raw_chunk_callback: Optional[Any] = None,
+        think: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """
         Executes chat completion against Bonsai server with budget verification,
@@ -235,6 +236,8 @@ class BonsaiClient:
             "max_tokens": max_tokens,
             "stream": stream
         }
+        if think is not None:
+            payload["chat_template_kwargs"] = {"enable_thinking": bool(think)}
 
         if format_json:
             payload["response_format"] = {"type": "json_object"}

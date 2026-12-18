@@ -1,0 +1,96 @@
+{
+  "runs": [
+    {
+      "iteration": 1,
+      "workflows": {
+        "A_local_intelligence": {
+          "ok": true,
+          "reply": "42"
+        },
+        "B_model_switching": {
+          "ok": true,
+          "bonsai_reply": "42"
+        },
+        "C_cross_agent_memory": {
+          "ok": true,
+          "mem_id": "mem_20261218_205621_4815c0"
+        },
+        "D_opensky_integration": {
+          "ok": true,
+          "opensky_running": true
+        },
+        "E_voice_roundtrip": {
+          "ok": true,
+          "jarvis_wav_bytes": 103468,
+          "jarvis_tts_ms": 2966.1,
+          "ultron_wav_bytes": 65580,
+          "ultron_tts_ms": 2445.2,
+          "whisper_health": {
+            "status": "ok",
+            "engine": "faster-whisper",
+            "model_size": "tiny",
+            "device": "cpu"
+          },
+          "stt_ms": 519.2,
+          "stt_transcript": "Operation Javas system check."
+        },
+        "F_security_smoke": {
+          "ok": true
+        },
+        "G_recovery": {
+          "ok": true
+        },
+        "H_lifecycle_teardown": {
+          "ok": true,
+          "vram_after_mib": 0
+        }
+      }
+    },
+    {
+      "iteration": 2,
+      "workflows": {
+        "A_local_intelligence": {
+          "ok": true,
+          "reply": "42"
+        },
+        "B_model_switching": {
+          "ok": true,
+          "bonsai_reply": "42"
+        },
+        "C_cross_agent_memory": {
+          "ok": true,
+          "mem_id": "mem_20261218_205724_1c1573"
+        },
+        "D_opensky_integration": {
+          "ok": true,
+          "opensky_running": true
+        },
+        "E_voice_roundtrip": {
+          "ok": true,
+          "jarvis_wav_bytes": 103468,
+          "jarvis_tts_ms": 2557.8,
+          "ultron_wav_bytes": 65580,
+          "ultron_tts_ms": 2092.9,
+          "whisper_health": {
+            "status": "ok",
+            "engine": "faster-whisper",
+            "model_size": "tiny",
+            "device": "cpu"
+          },
+          "stt_ms": 443.7,
+          "stt_transcript": "Operation Javas system check."
+        },
+        "F_security_smoke": {
+          "ok": true
+        },
+        "G_recovery": {
+          "ok": true
+        },
+        "H_lifecycle_teardown": {
+          "ok": true,
+          "vram_after_mib": 0
+        }
+      }
+    }
+  ]
+}

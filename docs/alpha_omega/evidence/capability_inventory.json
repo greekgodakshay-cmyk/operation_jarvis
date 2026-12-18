@@ -1,0 +1,136 @@
+{
+  "tool_count": 93,
+  "skill_count": 126,
+  "skills_by_plugin": {
+    "agent-skills": 27,
+    "andrej-karpathy-skills": 1,
+    "anthropic-skills": 20,
+    "humanizer": 1,
+    "music-production": 1,
+    "operation-jarvis": 8,
+    "ponytail": 6,
+    "skillet_skills": 1,
+    "superpowers": 15,
+    "ui-ux-pro-max": 6,
+    "understand-anything": 9,
+    "unslop": 1,
+    "youtube-production": 11,
+    "builtin": 19
+  },
+  "skill_name_overlaps": {
+    "test-driven-development": [
+      {
+        "full_name": "test-driven-development",
+        "plugin": "agent-skills",
+        "path": "C:\\Users\\Akshay aravind .rv\\.gemini\\config\\plugins\\agent-skills\\skills\\test-driven-development\\SKILL.md"
+      },
+      {
+        "full_name": "superpowers:test-driven-development",
+        "plugin": "superpowers",
+        "path": "C:\\Users\\Akshay aravind .rv\\.gemini\\config\\plugins\\superpowers\\skills\\test-driven-development\\SKILL.md"
+      }
+    ],
+    "swarm": [
+      {
+        "full_name": "swarm",
+        "plugin": "builtin",
+        "path": "C:\\Users\\Akshay aravind .rv\\.gemini\\antigravity-cli\\builtin\\skills\\native_swarm\\SKILL.md"
+      },
+      {
+        "full_name": "builtin:swarm",
+        "plugin": "builtin",
+        "path": "C:\\Users\\Akshay aravind .rv\\.gemini\\antigravity-cli\\builtin\\skills\\native_swarm_sizing\\SKILL.md"
+      }
+    ]
+  },
+  "skill_lookup_us": {
+    "min": 93.14,
+    "median": 93.57,
+    "max": 96.21,
+    "sample_rankings": {
+      "summarize a document": [
+        "document-markdown-converter",
+        "documentation-and-adrs",
+        "spec-driven-development"
+      ],
+      "review code security": [
+        "code-review-and-quality",
+        "code-security-audit",
+        "receiving-code-review"
+      ],
+      "search local files": [
+        "fact-claim-verifier",
+        "context-engineering",
+        "persistent-memory"
+      ],
+      "build an accessible React UI": [
+        "ui-styling",
+        "ci-cd-and-automation",
+        "diagnosing-superpowers"
+      ],
+      "debug failing unit test": [
+        "test-driven-development",
+        "superpowers:test-driven-development",
+        "doubt-driven-development"
+      ]
+    }
+  },
+  "tool_disclosure": {
+    "lookup_us": 1130.86,
+    "full_schema_chars": 36773,
+    "selective_8_chars": 2461,
+    "context_reduction_pct": 93.31
+  },
+  "mcp_servers": {
+    "chrome-devtools": {
+      "command": "npx",
+      "disabled": false,
+      "broken_command": false
+    },
+    "firecrawl": {
+      "command": "npx",
+      "disabled": false,
+      "broken_command": false
+    },
+    "hyperframes": {
+      "command": null,
+      "disabled": false,
+      "broken_command": true
+    },
+    "perplexity": {
+      "command": "npx",
+      "disabled": false,
+      "broken_command": false
+    },
+    "playwright": {
+      "command": "npx",
+      "disabled": false,
+      "broken_command": false
+    },
+    "local-memory": {
+      "command": "C:\\Users\\Akshay aravind .rv\\.local\\bin\\uv.exe",
+      "disabled": false,
+      "broken_command": false
+    },
+    "skillet": {
+      "command": "node",
+      "disabled": false,
+      "broken_command": false
+    },
+    "sequential-thinking": {
+      "command": "npx",
+      "disabled": false,
+      "broken_command": false
+    },
+    "markitdown": {
+      "command": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.venv\\Scripts\\markitdown-mcp.exe",
+      "disabled": false,
+      "broken_command": false
+    },
+    "operation-jarvis": {
+      "command": "C:\\Users\\Akshay aravind .rv\\operation_jarvis\\.venv\\Scripts\\python.exe",
+      "disabled": false,
+      "broken_command": false
+    }
+  }
+}
