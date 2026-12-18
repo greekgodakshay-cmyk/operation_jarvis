@@ -21,7 +21,7 @@ from core.desktop_observer import observe_desktop
 from core.intent_router import intent_router
 from core.llm_client import llm_client
 from core.model_lifecycle import ModelLifecycleController
-from core.opensky_bridge import OPENSKY_USER_DATA, verify_loopback_request
+from core.opensky_bridge import OPENSKY_USER_DATA, opensky_bridge, verify_loopback_request
 from core.voice_session import voice_session
 from registry.memory_adapter import memory_adapter
 from security.injection_guard import injection_guard
@@ -84,6 +84,17 @@ def mcp_get_status(request: Request, authorization: Optional[str] = Header(defau
         "models": lifecycle,
         "voice": voice_session.get_status(),
     }
+
+
+@mcp_router.get("/opensky/status")
+def mcp_opensky_status(request: Request, authorization: Optional[str] = Header(default=None)):
+    _authorize(request, authorization)
+    _audit("jarvis_opensky_status", {})
+    status = opensky_bridge.get_status()
+    return {name: status[name] for name in (
+        "bridge_ready", "emergency_stopped", "opensky_installed",
+        "opensky_running", "whisper_server_healthy",
+    )}
 
 
 class McpAskRequest(BaseModel):

@@ -72,6 +72,19 @@ def test_bridge_requires_bearer_token():
     assert "jarvis-bonsai-2-27b" in ids
 
 
+def test_mcp_opensky_status_requires_its_own_token(monkeypatch):
+    from api.mcp_router import get_or_create_mcp_token, opensky_bridge
+
+    status = dict(bridge_ready=True, emergency_stopped=False, opensky_installed=True,
+                  opensky_running=True, whisper_server_healthy=False)
+    monkeypatch.setattr(opensky_bridge, "get_status", lambda: {**status, "opensky_pids": [123]})
+    url = "/api/v1/mcp/opensky/status"
+    assert client.get(url).status_code == 401
+    result = client.get(url, headers={"Authorization": f"Bearer {get_or_create_mcp_token()}"})
+    assert result.status_code == 200
+    assert result.json() == status
+
+
 def test_desktop_policy_blocks_dangerous_actions():
     # Safe click normalizes cleanly
     steps = validate_proposed_desktop_steps([{"action": "left_click", "x": "[497, 496]", "y": "485"}])

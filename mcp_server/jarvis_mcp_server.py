@@ -50,6 +50,12 @@ def jarvis_get_status() -> str:
 
 
 @mcp.tool()
+def jarvis_opensky_status() -> str:
+    """Check local OpenSky installation, process and bridge readiness without starting it."""
+    return json.dumps(_call_jarvis("GET", "/opensky/status"), indent=2)
+
+
+@mcp.tool()
 def jarvis_ask(prompt: str, include_memory: bool = True) -> str:
     """Send a question to the local JARVIS orchestrator and receive its response."""
     return json.dumps(_call_jarvis("POST", "/ask", {"prompt": prompt, "include_memory": include_memory}), indent=2)
