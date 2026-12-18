@@ -61,7 +61,7 @@ Allowed statuses: `NOT_STARTED`, `INHERITED_EVIDENCE`, `PARTIAL`, `IMPLEMENTED_U
 | R54 | Memory outage and concurrent recovery semantics preserved | VERIFIED | 401/503 HTTP responses and 4-thread single-init barrier verified in `test_alpha_omega_memory_mcp.py` | None |
 | R55 | Full representative benchmark suite | VERIFIED | Controlled Qwen & Bonsai quick/compare suites + skill/tool/readiness measurements saved in `C:\AI\_alpha_omega\logs\` & `docs/alpha_omega/evidence/` | None |
 | R56 | Final integrated regression gauntlet | VERIFIED | `run_gauntlet.py` passed 2 consecutive iterations of Workflows A-H; 40/40 pytest + 53/53 OpenSky Node + 25/25 `run_attacks.py` pass | None |
-| R57 | Focused commits and verified source synchronization | PARTIAL | Explicit paths ready to stage & commit locally; remote push to be attempted/verified | Commit & check remote push |
+| R57 | Focused commits and verified source synchronization | VERIFIED | Committed `a06861f` (28 files, explicit paths) & pushed `7aa01a3..a06861f` to `origin/main` (pre-existing dirty files preserved) | None |
 | R58 | Canonical continuation checkpoint | VERIFIED | `docs/alpha_omega/OMEGA_ALPHA_RESUME.md`, `LEDGER.md`, `HUMAN_GATES.md` up to date | None |
 | R59 | Final evidence-based engineering report | VERIFIED | Delivered in final response grounded strictly in verified outputs | None |
 | R60 | College demonstration preserved | VERIFIED | `run_attacks.py` 25/25 + `demo_smoke.py` pass after final edits; `DEMO.ps1`, `start_demo.py`, `demo_workspace` intact | None |
