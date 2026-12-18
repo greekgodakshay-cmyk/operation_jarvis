@@ -8,7 +8,7 @@ import time
 import uuid
 from pathlib import Path
 from config.settings import settings
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from core.types import PermissionLevel, ToolCall, ToolResult
 from security.policy_engine import policy_engine, ApprovalRequiredError
 from security.injection_guard import injection_guard
@@ -101,10 +101,11 @@ class CapabilityRegistry:
         obj_lower = objective.lower()
         domain_keywords = {
             "code": ["code", "repo", "function", "class", "file", "test", "git", "bug", "patch", "edit", "write", "compile", "syntax", "directory", "dir", "folder", "list", "inspect"],
-            "browser": ["browser", "web", "page", "chrome", "gmail", "email", "url", "scrape", "search", "html", "site", "online", "fetch", "news"],
-            "system": ["command", "powershell", "process", "hardware", "cpu", "gpu", "vram", "ram", "desktop", "app", "disk", "terminal", "telemetry", "diagnostics", "eventlog", "event", "service", "socket", "port"],
-            "desktop": ["desktop", "window", "windows", "snapshot", "click", "type", "press", "active", "apps", "application", "running", "accessibility"],
-            "memory": ["remember", "memory", "recall", "store", "history", "knowledge", "note", "preference", "fact"],
+            "browser": ["browser", "web", "page", "chrome", "edge", "msedge", "gmail", "email", "url", "scrape", "search", "images", "html", "site", "online", "fetch", "news", "headline"],
+            "system": ["command", "powershell", "process", "hardware", "cpu", "gpu", "vram", "ram", "disk", "storage", "ssd", "drive", "battery", "power", "charge", "charging", "health", "thermal", "temp", "temperature", "terminal", "telemetry", "diagnostics", "eventlog", "event", "service", "socket", "port"],
+            "desktop": ["desktop", "window", "windows", "snapshot", "click", "type", "press", "active", "apps", "app", "application", "running", "accessibility", "notepad", "calculator", "calc"],
+            "voice": ["voice", "dictate", "dictation", "transcribe", "transcription", "microphone", "mic", "speech", "tts", "stt", "whisper", "kokoro"],
+            "memory": ["remember", "memory", "recall", "store", "history", "knowledge", "note", "preference", "fact", "identity", "profile", "goals", "philosophy"],
             "assistant": ["calendar", "schedule", "reminder", "event", "meeting", "task", "deadline", "slot", "briefing", "brief", "research", "youtube", "video"],
             "security": ["cve", "vulnerability", "advisories", "advisory", "nvd", "exploit", "security", "patch", "secret", "secrets", "leak", "injection", "token", "audit", "bandit", "canary"],
             "documents": ["document", "documents", "pdf", "docx", "pptx", "xlsx", "upload", "ingest", "chunks", "citation", "manual", "textbook", "syllabus", "convert", "markdown", "markitdown"],
@@ -114,22 +115,33 @@ class CapabilityRegistry:
             "temporal": ["time", "date", "clock", "timestamp", "weekday", "timezone", "today"]
         }
 
+        def _kw_match(kw: str, text: str) -> bool:
+            return bool(re.search(rf"\b{re.escape(kw)}\b", text))
+
+        active_domains = {
+            domain: kws for domain, kws in domain_keywords.items()
+            if any(_kw_match(k, obj_lower) for k in kws)
+        }
+        words = [w for w in re.findall(r"\w+", obj_lower) if len(w) > 3]
+
         scored = []
+        domain_best: Dict[str, List[Tuple[int, Capability]]] = {d: [] for d in active_domains}
         for cap in self._tools.values():
             score = 0
             desc = (cap.name + " " + cap.description).lower()
-            
+            desc_spaced = desc.replace("_", " ").replace("-", " ")
+
             # Direct word intersection
-            words = [w for w in re.findall(r"\w+", obj_lower) if len(w) > 3]
             for w in words:
                 if w in desc:
                     score += 2
-                    
-            # Domain relevance
-            for domain, kws in domain_keywords.items():
-                if any(k in obj_lower for k in kws) and any(k in desc for k in kws):
+
+            # Domain relevance (word-boundary safe)
+            for domain, kws in active_domains.items():
+                if any(_kw_match(k, desc_spaced) for k in kws):
                     score += 3
-                    
+                    domain_best[domain].append((score, cap))
+
             # Core utility tools get small baseline score
             if cap.name in ("read_file", "run_command", "memory_search"):
                 score += 1
@@ -137,7 +149,24 @@ class CapabilityRegistry:
             scored.append((score, cap))
 
         scored.sort(key=lambda x: x[0], reverse=True)
-        top_caps = [c for _, c in scored[:limit]]
+        # Ensure at least top-1 tool per active domain survives truncation in multi-domain prompts
+        selected: List[Capability] = []
+        seen_names = set()
+        if len(active_domains) > 1:
+            for d_hits in domain_best.values():
+                if d_hits:
+                    d_hits.sort(key=lambda x: x[0], reverse=True)
+                    cap = d_hits[0][1]
+                    if cap.name not in seen_names and len(selected) < limit:
+                        selected.append(cap)
+                        seen_names.add(cap.name)
+        for _, cap in scored:
+            if len(selected) >= limit:
+                break
+            if cap.name not in seen_names:
+                selected.append(cap)
+                seen_names.add(cap.name)
+        top_caps = selected[:limit]
         return [
             {
                 "type": "function",
@@ -1557,18 +1586,7 @@ class CapabilityRegistry:
             handler=lambda patches=[], **kwargs: code_engine.multi_file_patch(patches)
         ))
 
-        self.register(Capability(
-            name="git_status",
-            description="Inspect Git status, branch, uncommitted files, and changes safely.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "repo_path": {"type": "string", "description": "Optional repository path"}
-                }
-            },
-            permission_level=PermissionLevel.LEVEL_1_SAFE,
-            handler=code_engine.git_status
-        ))
+        # Note: canonical git_status is registered above using tool_git_status.
 
         def _get_system_telemetry(**kwargs) -> Dict[str, Any]:
             vram = inference_queue.get_vram_status()
@@ -1706,13 +1724,13 @@ class CapabilityRegistry:
 
         self.register(Capability(
             name="windows_diagnostics",
-            description="Inspect Windows 11 system health: retrieve recent Application/System event logs, active TCP network listening sockets, Windows service states, or hardware telemetry.",
+            description="Inspect Windows 11 system and hardware health: battery status & health (design/full charge capacity, cycle count), storage drives, CPU/RAM/GPU VRAM telemetry, recent Application/System event logs, active TCP network listening sockets, and Windows service states.",
             parameters={
                 "type": "object",
                 "properties": {
                     "diagnostic_type": {
                         "type": "string",
-                        "description": "Diagnostic category ('system_info', 'event_logs', 'network_ports', 'services')",
+                        "description": "Diagnostic category ('system_info', 'battery', 'storage', 'event_logs', 'network_ports', 'services')",
                         "default": "system_info"
                     },
                     "filter_query": {"type": "string", "description": "Optional substring filter for service, log provider, or port"},
@@ -1859,6 +1877,65 @@ class CapabilityRegistry:
             },
             permission_level=PermissionLevel.LEVEL_2_CONTROLLED,
             handler=tool_desktop_observe
+        ))
+
+        def _tool_calculator_execute(expression: str, reuse_existing: bool = True, **kwargs) -> Dict[str, Any]:
+            from core.desktop_controller import desktop_controller
+            return desktop_controller.calculator_execute(expression=expression, reuse_existing=reuse_existing)
+
+        def _tool_notepad_write_text(text: str, append: bool = False, reuse_existing: bool = True, new_document: bool = False, **kwargs) -> Dict[str, Any]:
+            from core.desktop_controller import desktop_controller
+            return desktop_controller.notepad_write_text(text=text, append=append, reuse_existing=reuse_existing, new_document=new_document)
+
+        def _tool_browser_search(query: str, browser: str = "microsoft edge", images: bool = False, **kwargs) -> Dict[str, Any]:
+            return browser_adapter.search_web_in_browser(query=query, browser=browser, images=images)
+
+        self.register(Capability(
+            name="calculator_execute",
+            description="Open or reuse Windows Calculator, enter a natural-language arithmetic expression (e.g. '80 into 60'), execute it, and verify the displayed result via UI Automation.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "expression": {"type": "string", "description": "Math expression (supports into, times, plus, minus, divided by, percentage)"},
+                    "reuse_existing": {"type": "boolean", "default": True}
+                },
+                "required": ["expression"]
+            },
+            permission_level=PermissionLevel.LEVEL_2_CONTROLLED,
+            handler=_tool_calculator_execute
+        ))
+
+        self.register(Capability(
+            name="notepad_write_text",
+            description="Open or reuse Windows Notepad, insert explicitly requested text safely into a verified Notepad window (never overwriting existing docs unless appending), and verify via UIA readback.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "Exact text to write or append into Notepad"},
+                    "append": {"type": "boolean", "default": False},
+                    "reuse_existing": {"type": "boolean", "default": True},
+                    "new_document": {"type": "boolean", "default": False}
+                },
+                "required": ["text"]
+            },
+            permission_level=PermissionLevel.LEVEL_2_CONTROLLED,
+            handler=_tool_notepad_write_text
+        ))
+
+        self.register(Capability(
+            name="browser_search",
+            description="Open Microsoft Edge or Google Chrome to a deterministically URL-encoded web or image search results page and verify browser launch.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Search query text"},
+                    "browser": {"type": "string", "description": "Target browser ('microsoft edge' or 'google chrome')", "default": "microsoft edge"},
+                    "images": {"type": "boolean", "description": "True for image search results", "default": False}
+                },
+                "required": ["query"]
+            },
+            permission_level=PermissionLevel.LEVEL_2_CONTROLLED,
+            handler=_tool_browser_search
         ))
 
 capability_registry = CapabilityRegistry()

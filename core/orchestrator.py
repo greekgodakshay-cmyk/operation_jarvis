@@ -503,6 +503,25 @@ class JarvisOrchestrator:
                         "required": ["path"]
                     }
                 }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "windows_diagnostics",
+                    "description": "Inspect Windows 11 hardware and system health including battery health/capacity, storage drives, CPU/RAM/GPU telemetry, event logs, ports, and services.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "diagnostic_type": {
+                                "type": "string",
+                                "description": "One of: 'system_info', 'battery', 'storage', 'event_logs', 'network_ports', 'services'",
+                                "default": "system_info"
+                            },
+                            "filter_query": {"type": "string"},
+                            "limit": {"type": "integer", "default": 10}
+                        }
+                    }
+                }
             }
         ]
 

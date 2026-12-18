@@ -247,13 +247,19 @@ def is_action_objective(text: str) -> bool:
     action_prefixes = (
         "create ", "write ", "generate a file", "make a file", "build ", "edit ",
         "update file", "modify file", "delete ", "remove file", "run command",
-        "execute ", "install ", "verify ", "audit ", "fix ", "refactor "
+        "execute ", "install ", "verify ", "audit ", "fix ", "refactor ",
+        "open ", "launch ", "close ", "search ", "calculate ", "type ", "append ",
+        "in the opened ", "in notepad", "into notepad", "in calculator", "into calculator",
+        "start dictation", "pause dictation", "resume dictation", "stop dictation",
+        "cancel dictation", "check battery", "battery health",
     )
     if any(t.startswith(p) for p in action_prefixes):
         return True
     task_indicators = (
         "and verify", "and check", "and test", "create a text file", "save it to",
-        "write it to disk", "run tests"
+        "write it to disk", "run tests", "in microsoft edge", "in edge",
+        "in chrome", "in notepad", "into notepad", "in calculator", "into calculator",
+        "battery health", "start dictation", "stop dictation",
     )
     return any(ind in t for ind in task_indicators)
 

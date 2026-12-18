@@ -39,9 +39,15 @@ MIC_CAPTURE_SCRIPT = Path(r"C:\Users\Akshay aravind .rv\operation_jarvis\scripts
 class VoiceState(str, enum.Enum):
     IDLE = "IDLE"
     LISTENING = "LISTENING"
+    LISTENING_FOR_COMMAND = "LISTENING_FOR_COMMAND"
     TRANSCRIBING = "TRANSCRIBING"
+    PROCESSING_COMMAND = "PROCESSING_COMMAND"
+    EXECUTING_COMMAND = "EXECUTING_COMMAND"
     THINKING = "THINKING"
     SPEAKING = "SPEAKING"
+    DICTATION_ACTIVE = "DICTATION_ACTIVE"
+    DICTATION_PAUSED = "DICTATION_PAUSED"
+    STOPPING = "STOPPING"
     ERROR = "ERROR"
 
 
@@ -62,6 +68,15 @@ class VoiceSessionController:
         self._turn_count: int = 0
         self._speaking_until: float = 0.0
         self._worker_thread: Optional[threading.Thread] = None
+        # Dictation state (explicitly separated from command mode)
+        self._dictation_active: bool = False
+        self._dictation_paused: bool = False
+        self._dictation_target_app: str = "notepad"
+        self._dictation_target_hwnd: Optional[int] = None
+        self._dictation_last_chunk: str = ""
+        self._dictation_insert_count: int = 0
+        self._dictation_duplicate_suppressed: int = 0
+        self._dictation_last_metrics: Dict[str, Any] = {}
 
     def ensure_whisper_ready(self, timeout_sec: float = 15.0) -> bool:
         """Checks 127.0.0.1:8178/health and launches whisper_server.py if offline."""
@@ -131,16 +146,27 @@ class VoiceSessionController:
             whisper_ok = r.status_code == 200
         except Exception:
             pass
+        active_model = self._get_active_model_id()
+        active_profile = voice_manager.get_profile_for_model(active_model)
         return {
             "ok": True,
             "session_active": self._active,
+            "dictation_active": self._dictation_active,
+            "dictation_paused": self._dictation_paused,
+            "dictation_target_app": self._dictation_target_app,
+            "dictation_target_hwnd": self._dictation_target_hwnd,
+            "dictation_insert_count": self._dictation_insert_count,
+            "dictation_duplicate_suppressed": self._dictation_duplicate_suppressed,
+            "dictation_last_metrics": dict(self._dictation_last_metrics),
             "mode": self._mode,
             "state": self._state.value,
             "epoch": self._epoch,
             "turn_count": self._turn_count,
             "whisper_ready": whisper_ok,
             "tts_engine": "kokoro-onnx-int8",
-            "tts_voice": "bm_george",
+            "tts_profile": active_profile,
+            "tts_voice": "0.65 am_fenrir + 0.35 am_onyx" if active_profile == "ULTRON" else "bm_george",
+            "active_model": active_model,
             "voice_output_enabled": voice_manager.is_voice_enabled(),
             "last_transcript": self._last_transcript,
             "last_reply": self._last_reply,
@@ -150,6 +176,17 @@ class VoiceSessionController:
             "last_latencies_ms": dict(self._last_latencies),
             "echo_guard_active": time.time() < self._speaking_until,
         }
+
+    def _get_active_model_id(self) -> str:
+        try:
+            active_file = Path(r"C:\Users\Akshay aravind .rv\operation_jarvis\data\active_model.json")
+            if active_file.exists():
+                import json
+                data = json.loads(active_file.read_text(encoding="utf-8"))
+                return str(data.get("active_model") or data.get("model") or "qwen")
+        except Exception:
+            pass
+        return "qwen"
 
     def start_session(self, mode: str = "browser") -> Dict[str, Any]:
         if policy_engine.is_emergency_stopped():
@@ -352,7 +389,7 @@ class VoiceSessionController:
 
     def _synthesize_reply(self, text: str, play_on_host: bool = False) -> Dict[str, Any]:
         t0 = time.time()
-        model_id = "qwen"
+        model_id = self._get_active_model_id()
         try:
             tts_res = voice_manager.speak(text[:450], model_id=model_id, play=play_on_host, async_play=False)
             tts_ms = round((time.time() - t0) * 1000.0, 1)
@@ -399,5 +436,197 @@ class VoiceSessionController:
                     except Exception:
                         pass
 
+
+    # =========================================================================
+    # Explicit Dictation Mode (Speech -> Target App Text, NOT Commands/Tools)
+    # =========================================================================
+
+    def start_dictation(self, target_app: str = "notepad") -> Dict[str, Any]:
+        if policy_engine.is_emergency_stopped():
+            return {"ok": False, "state": VoiceState.ERROR.value, "error": "EMERGENCY STOP ACTIVE."}
+        from core.app_registry import app_registry
+        launch = app_registry.open_application(target_app, reuse_existing=True, focus=True)
+        if not launch.get("ok"):
+            self._state = VoiceState.ERROR
+            self._last_error = launch.get("error", f"Could not open dictation target '{target_app}'.")
+            return {"ok": False, "state": self._state.value, "error": self._last_error}
+        hwnd = launch.get("hwnd")
+        with self._lock:
+            self._epoch += 1
+            self._dictation_active = True
+            self._dictation_paused = False
+            self._dictation_target_app = launch.get("app_id", target_app)
+            self._dictation_target_hwnd = hwnd
+            self._dictation_last_chunk = ""
+            self._mode = "dictation"
+            self._state = VoiceState.DICTATION_ACTIVE
+        audit_logger.log_event(
+            task_id="voice_dictation",
+            event_type="dictation_started",
+            details={"target_app": self._dictation_target_app, "hwnd": hwnd},
+        )
+        return {
+            "ok": True,
+            "state": self._state.value,
+            "target_app": launch.get("app", target_app),
+            "target_hwnd": hwnd,
+            "whisper_ready": self.ensure_whisper_ready(timeout_sec=10.0),
+            "message": f"Dictation active targeting {launch.get('app', target_app)}. Spoken words will be inserted as text, not commands.",
+        }
+
+    def pause_dictation(self) -> Dict[str, Any]:
+        with self._lock:
+            if not self._dictation_active:
+                return {"ok": False, "state": self._state.value, "error": "Dictation is not active."}
+            self._dictation_paused = True
+            self._state = VoiceState.DICTATION_PAUSED
+        return {"ok": True, "state": self._state.value, "message": "Dictation paused."}
+
+    def resume_dictation(self) -> Dict[str, Any]:
+        with self._lock:
+            if not self._dictation_active:
+                return {"ok": False, "state": self._state.value, "error": "Dictation is not active."}
+            self._dictation_paused = False
+            self._state = VoiceState.DICTATION_ACTIVE
+        return {"ok": True, "state": self._state.value, "message": "Dictation resumed."}
+
+    def stop_dictation(self, reason: str = "User stopped dictation") -> Dict[str, Any]:
+        with self._lock:
+            self._epoch += 1
+            self._dictation_active = False
+            self._dictation_paused = False
+            self._dictation_target_hwnd = None
+            self._dictation_last_chunk = ""
+            self._state = VoiceState.IDLE
+            if self._mode == "dictation":
+                self._mode = "browser"
+        audit_logger.log_event(
+            task_id="voice_dictation",
+            event_type="dictation_stopped",
+            details={"reason": reason},
+        )
+        return {"ok": True, "state": self._state.value, "message": "Dictation stopped."}
+
+    def dictate_wav_bytes(
+        self,
+        wav_bytes: bytes,
+        target_app: Optional[str] = None,
+        target_hwnd: Optional[int] = None,
+        language: str = "en",
+        insert_into_target: bool = True,
+        verify_readback: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        Dictation pipeline: Audio WAV -> Faster-Whisper (CPU INT8, local) -> Dedup ->
+        Verified target-window text insertion -> Optional UIA readback.
+        NEVER executes intent_router or TTS! Dictated speech is strictly data.
+        """
+        if not self._dictation_active and not target_hwnd:
+            return {"ok": False, "state": self._state.value, "error": "Dictation is not active."}
+        if self._dictation_paused:
+            return {"ok": True, "paused": True, "inserted": False, "state": VoiceState.DICTATION_PAUSED.value}
+        if time.time() < self._speaking_until:
+            return {"ok": True, "ignored": True, "reason": "Echo guard active.", "inserted": False}
+
+        t0 = time.time()
+        t_stt0 = time.time()
+        try:
+            transcript = self.transcribe_wav_bytes(wav_bytes, language=language)
+        except Exception as exc:
+            self._last_error = str(exc)
+            return {"ok": False, "state": VoiceState.ERROR.value, "error": f"Transcription failed: {exc}"}
+        stt_ms = round((time.time() - t_stt0) * 1000.0, 1)
+
+        cleaned = (transcript or "").strip()
+        if not cleaned or cleaned.lower().strip(".!? ") in ("", "you", "thank you", "thanks for watching"):
+            return {"ok": True, "empty": True, "transcript": "", "inserted": False, "stt_ms": stt_ms}
+
+        # Duplicate suppression against immediate previous partial/final chunk
+        norm = " ".join(cleaned.lower().split())
+        if norm == self._dictation_last_chunk:
+            self._dictation_duplicate_suppressed += 1
+            return {
+                "ok": True,
+                "duplicate_suppressed": True,
+                "transcript": cleaned,
+                "inserted": False,
+                "stt_ms": stt_ms,
+            }
+        self._dictation_last_chunk = norm
+        self._last_transcript = cleaned
+
+        if not insert_into_target:
+            return {
+                "ok": True,
+                "mode": "dictation",
+                "transcript": cleaned,
+                "inserted": False,
+                "stt_ms": stt_ms,
+                "total_ms": round((time.time() - t0) * 1000.0, 1),
+            }
+
+        from core.desktop_controller import desktop_controller
+        hwnd = target_hwnd or self._dictation_target_hwnd
+        app_id = target_app or self._dictation_target_app
+        if not hwnd and app_id:
+            hwnd = desktop_controller._find_app_hwnd_exact(app_id)
+        if not hwnd:
+            self._dictation_paused = True
+            self._state = VoiceState.DICTATION_PAUSED
+            return {
+                "ok": False,
+                "paused": True,
+                "state": self._state.value,
+                "transcript": cleaned,
+                "inserted": False,
+                "error": "Target window is no longer available; dictation paused safely.",
+            }
+
+        t_ins0 = time.time()
+        to_insert = cleaned if cleaned.endswith((" ", "\n")) else cleaned + " "
+        ins_res = desktop_controller.send_unicode_text_verified(hwnd, to_insert, char_delay_ms=12)
+        ins_ms = round((time.time() - t_ins0) * 1000.0, 1)
+
+        if not ins_res.get("ok"):
+            if ins_res.get("wrong_window_prevented"):
+                self._dictation_paused = True
+                self._state = VoiceState.DICTATION_PAUSED
+            return {
+                "ok": False,
+                "state": self._state.value,
+                "transcript": cleaned,
+                "inserted": False,
+                "insert_result": ins_res,
+                "stt_ms": stt_ms,
+                "insert_ms": ins_ms,
+            }
+
+        readback_ok = None
+        readback_preview = ""
+        if verify_readback:
+            uia = desktop_controller.read_uia_text(hwnd, automation_id=None, timeout=6)
+            if uia.get("ok"):
+                readback_preview = uia.get("text", "")[:200]
+                readback_ok = " ".join(cleaned.split()).lower() in " ".join(readback_preview.split()).lower()
+
+        self._dictation_insert_count += 1
+        metrics = {
+            "stt_ms": stt_ms,
+            "insert_ms": ins_ms,
+            "total_ms": round((time.time() - t0) * 1000.0, 1),
+            "readback_verified": readback_ok,
+        }
+        self._dictation_last_metrics = metrics
+        return {
+            "ok": True,
+            "mode": "dictation",
+            "state": self._state.value,
+            "transcript": cleaned,
+            "inserted": True,
+            "target_hwnd": hwnd,
+            "readback_verified": readback_ok,
+            "readback_preview": readback_preview,
+            "metrics": metrics,
+        }
 
 voice_session = VoiceSessionController()

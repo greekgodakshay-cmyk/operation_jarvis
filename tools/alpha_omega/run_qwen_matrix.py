@@ -39,7 +39,7 @@ CASES: List[Dict[str, Any]] = [
     {"id": "Q5_debug", "ctx": 4096, "think": False, "max_tokens": 160, "prompt": "What bug is in `def avg(xs): return sum(xs)/len(xs)` when xs is empty, and how do you fix it? Answer concisely.", "check": lambda s: "empty" in s.lower() or "zero" in s.lower()},
     {"id": "Q6_memory", "ctx": 2048, "think": False, "max_tokens": 96, "prompt": None, "check": lambda s: "jarvis" in s.lower()},
     {"id": "Q7_tool_select", "ctx": 2048, "think": False, "max_tokens": 80, "prompt": 'Tools: get_weather(city), read_file(path). User: "Weather in Tokyo?" Reply ONLY JSON {"tool":..., "arguments":...}.', "check": lambda s: "get_weather" in s and "tokyo" in s.lower()},
-    {"id": "Q8_tool_exec", "ctx": 2048, "think": False, "max_tokens": 80, "prompt": None, "check": lambda s: "tool" in s.lower() or "read_file" in s.lower() or "93" in s or "capabilit" in s.lower()},
+    {"id": "Q8_tool_exec", "ctx": 2048, "think": False, "max_tokens": 80, "prompt": None, "check": lambda s: "jarvis" in s.lower() and any(w in s.lower() for w in ("runtime", "agent", "system", "local", "assistant", "framework"))},
     {"id": "Q9_multiturn_think_on", "ctx": 4096, "think": True, "max_tokens": 512, "messages": [
         {"role": "user", "content": "Remember variable X = 17."},
         {"role": "assistant", "content": "Understood, X = 17."},
@@ -111,7 +111,8 @@ def main() -> int:
     CASES[5]["prompt"] = f"Using ONLY this memory snippet, state what project it describes in 1 sentence:\n{mem['context_text']}"
     tool_count = len(capability_registry.list_tools())
     read_res = capability_registry.execute_tool("read_file", {"path": "README.md"}, task_id="q8_matrix", step_number=1)
-    snippet = str(read_res.output)[:300]
+    raw_content = read_res.output.get("content", str(read_res.output)) if isinstance(read_res.output, dict) else str(read_res.output)
+    snippet = str(raw_content)[:400]
     CASES[7]["prompt"] = f"Tool `read_file` returned ({tool_count} registered tools total):\n{snippet}\nSummarize in one sentence what this file introduces."
 
     with GpuLock(label="qwen_matrix"):

@@ -115,3 +115,93 @@ class OpenAppRequest(BaseModel):
 def desktop_open_app(req: OpenAppRequest, request: Request):
     _assert_loopback(request)
     return app_registry.open_application(req.app_name)
+
+
+@voice_router.get("/api/v1/desktop/apps/state")
+def desktop_app_state(app_name: str, request: Request):
+    _assert_loopback(request)
+    return app_registry.get_app_state(app_name)
+
+
+# --- Explicit Voice Dictation Endpoints (Loopback Only) ---
+
+class DictationStartRequest(BaseModel):
+    target_app: str = "notepad"
+
+
+@voice_router.get("/api/v1/voice/dictation/status")
+def voice_dictation_status(request: Request):
+    _assert_loopback(request)
+    st = voice_session.get_status()
+    return {
+        "ok": True,
+        "state": st.get("state"),
+        "dictation_active": st.get("dictation_active"),
+        "dictation_paused": st.get("dictation_paused"),
+        "target_app": st.get("dictation_target_app"),
+        "target_hwnd": st.get("dictation_target_hwnd"),
+        "insert_count": st.get("dictation_insert_count"),
+        "duplicate_suppressed": st.get("dictation_duplicate_suppressed"),
+        "last_metrics": st.get("dictation_last_metrics"),
+        "whisper_ready": st.get("whisper_ready"),
+    }
+
+
+@voice_router.post("/api/v1/voice/dictation/start")
+def voice_dictation_start(request: Request, req: Optional[DictationStartRequest] = None):
+    _assert_loopback(request)
+    return voice_session.start_dictation(target_app=req.target_app if req else "notepad")
+
+
+@voice_router.post("/api/v1/voice/dictation/pause")
+def voice_dictation_pause(request: Request):
+    _assert_loopback(request)
+    return voice_session.pause_dictation()
+
+
+@voice_router.post("/api/v1/voice/dictation/resume")
+def voice_dictation_resume(request: Request):
+    _assert_loopback(request)
+    return voice_session.resume_dictation()
+
+
+@voice_router.post("/api/v1/voice/dictation/stop")
+def voice_dictation_stop(request: Request):
+    _assert_loopback(request)
+    return voice_session.stop_dictation()
+
+
+@voice_router.post("/api/v1/voice/dictation/turn")
+async def voice_dictation_turn(
+    request: Request,
+    file: UploadFile = File(...),
+    language: str = Form(default="en"),
+    insert_into_target: bool = Form(default=True),
+):
+    _assert_loopback(request)
+    wav_bytes = await file.read()
+    if not wav_bytes or len(wav_bytes) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Invalid or oversized audio payload.")
+    return voice_session.dictate_wav_bytes(
+        wav_bytes=wav_bytes,
+        language=language,
+        insert_into_target=insert_into_target,
+    )
+
+
+class IntentExecuteRequest(BaseModel):
+    message: str
+    allow_desktop_observation: bool = True
+    model_override: Optional[str] = None
+
+
+@voice_router.post("/api/v1/intent")
+def execute_unified_intent(req: IntentExecuteRequest, request: Request):
+    """Canonical unified execution pipeline: Understand -> Plan -> Authorize -> Execute -> Observe -> Verify -> Respond."""
+    _assert_loopback(request)
+    from core.intent_router import intent_router
+    return intent_router.route_and_execute(
+        req.message,
+        allow_desktop_observation=req.allow_desktop_observation,
+        model_override=req.model_override,
+    )

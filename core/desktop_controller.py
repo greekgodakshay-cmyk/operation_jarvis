@@ -66,9 +66,12 @@ APP_CATALOG = {
     },
     "notepad": {
         "name": "Notepad",
-        "aliases": ["notepad", "text editor", "notepad.exe"],
+        "aliases": ["notepad", "text editor", "windows notepad", "notepad.exe"],
         "process_names": ["Notepad.exe", "notepad.exe"],
-        "launch_targets": ["notepad.exe"],
+        "launch_targets": [
+            r"explorer.exe shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+            "notepad.exe"
+        ],
         "is_protocol": False
     },
     "powershell": {
@@ -605,6 +608,486 @@ class WindowsDesktopController:
         # Unknown action
         msg = f"[FAILED] Command not recognized: '{cmd}'. Try 'open chrome', 'close calculator', 'list running apps'."
         return {"ok": False, "status": "FAILED", "message": msg, "output": msg}
+
+    # =========================================================================
+    # Verified Desktop UI Interaction, Calculator & Notepad Execution (v5.0)
+    # =========================================================================
+
+    def _get_clipboard_text(self) -> Optional[str]:
+        if sys.platform != "win32":
+            return None
+        try:
+            r = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-Command", "Get-Clipboard -Raw -ErrorAction SilentlyContinue"],
+                capture_output=True, text=True, timeout=4,
+            )
+            return r.stdout if r.returncode == 0 else None
+        except Exception:
+            return None
+
+    def _set_clipboard_text(self, text: str) -> bool:
+        if sys.platform != "win32":
+            return False
+        try:
+            r = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-Command", "[Console]::InputEncoding=[System.Text.Encoding]::UTF8; $t=[Console]::In.ReadToEnd(); Set-Clipboard -Value $t"],
+                input=text, capture_output=True, text=True, encoding="utf-8", timeout=4,
+            )
+            return r.returncode == 0
+        except Exception:
+            return False
+
+    def _build_sendinput_types(self):
+        INPUT_KEYBOARD = 1
+        KEYEVENTF_KEYUP = 0x0002
+        KEYEVENTF_UNICODE = 0x0004
+        ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [
+                ("dx", wintypes.LONG),
+                ("dy", wintypes.LONG),
+                ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ULONG_PTR),
+            ]
+
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [
+                ("wVk", wintypes.WORD),
+                ("wScan", wintypes.WORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ULONG_PTR),
+            ]
+
+        class HARDWAREINPUT(ctypes.Structure):
+            _fields_ = [
+                ("uMsg", wintypes.DWORD),
+                ("wParamL", wintypes.WORD),
+                ("wParamH", wintypes.WORD),
+            ]
+
+        class _INPUT_UNION(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+
+        class INPUT(ctypes.Structure):
+            _anonymous_ = ("_u",)
+            _fields_ = [("type", wintypes.DWORD), ("_u", _INPUT_UNION)]
+
+        return INPUT, KEYBDINPUT, INPUT_KEYBOARD, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE
+
+    def focus_and_verify(self, hwnd: int, retries: int = 3) -> bool:
+        """Restores hwnd and verifies GetForegroundWindow() == hwnd before any input."""
+        if not user32 or not hwnd:
+            return False
+        for _ in range(retries):
+            try:
+                user32.ShowWindow(hwnd, SW_RESTORE)
+                user32.SetForegroundWindow(hwnd)
+                if user32.GetForegroundWindow() == hwnd:
+                    return True
+                fg = user32.GetForegroundWindow()
+                cur_tid = kernel32.GetCurrentThreadId()
+                fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+                target_tid = user32.GetWindowThreadProcessId(hwnd, None)
+                if fg_tid and fg_tid != cur_tid:
+                    user32.AttachThreadInput(cur_tid, fg_tid, True)
+                if target_tid and target_tid != cur_tid:
+                    user32.AttachThreadInput(cur_tid, target_tid, True)
+                try:
+                    user32.BringWindowToTop(hwnd)
+                    user32.SetForegroundWindow(hwnd)
+                finally:
+                    if fg_tid and fg_tid != cur_tid:
+                        user32.AttachThreadInput(cur_tid, fg_tid, False)
+                    if target_tid and target_tid != cur_tid:
+                        user32.AttachThreadInput(cur_tid, target_tid, False)
+                time.sleep(0.1)
+                if user32.GetForegroundWindow() == hwnd:
+                    return True
+            except Exception:
+                pass
+        return user32.GetForegroundWindow() == hwnd
+
+    def send_vk_verified(self, hwnd: int, vk: int, mods: Optional[List[int]] = None) -> Dict[str, Any]:
+        """Dispatches a single virtual key / hotkey ONLY while hwnd is the verified foreground window."""
+        if not user32:
+            return {"ok": False, "error": "Win32 user32 unavailable."}
+        if not self.focus_and_verify(hwnd):
+            return {"ok": False, "wrong_window_prevented": True, "error": "Target window could not be focused; aborted input."}
+        INPUT, KEYBDINPUT, INPUT_KEYBOARD, KEYEVENTF_KEYUP, _ = self._build_sendinput_types()
+        mods = mods or []
+        seq = []
+        for m in mods:
+            seq.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=m, wScan=0, dwFlags=0, time=0, dwExtraInfo=0)))
+        seq.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=vk, wScan=0, dwFlags=0, time=0, dwExtraInfo=0)))
+        seq.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=vk, wScan=0, dwFlags=KEYEVENTF_KEYUP, time=0, dwExtraInfo=0)))
+        for m in reversed(mods):
+            seq.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=m, wScan=0, dwFlags=KEYEVENTF_KEYUP, time=0, dwExtraInfo=0)))
+        if user32.GetForegroundWindow() != hwnd:
+            return {"ok": False, "wrong_window_prevented": True, "error": "Foreground focus changed before keystroke."}
+        arr = (INPUT * len(seq))(*seq)
+        sent = user32.SendInput(len(seq), arr, ctypes.sizeof(INPUT))
+        return {"ok": sent == len(seq), "sent": sent, "expected": len(seq)}
+
+    def send_unicode_text_verified(self, hwnd: int, text: str, char_delay_ms: int = 15) -> Dict[str, Any]:
+        """
+        Types Unicode text into hwnd one code unit at a time (avoids Win11 Notepad VK_PACKET burst bug),
+        strictly aborting immediately if foreground focus leaves hwnd.
+        """
+        if not user32:
+            return {"ok": False, "error": "Win32 user32 unavailable."}
+        # Security guardrail: block destructive shell-injection patterns in synthetic typing
+        try:
+            from security.injection_guard import injection_guard
+            if injection_guard.scan_for_injection(text):
+                return {"ok": False, "policy_denied": True, "error": "Text rejected by prompt-injection security policy."}
+        except Exception:
+            pass
+        if not self.focus_and_verify(hwnd):
+            return {"ok": False, "wrong_window_prevented": True, "error": "Target window could not be focused; aborted typing."}
+
+        INPUT, KEYBDINPUT, INPUT_KEYBOARD, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = self._build_sendinput_types()
+        VK_RETURN = 0x0D
+        delay_s = max(0.0, char_delay_ms / 1000.0)
+        utf16 = text.replace("\r\n", "\n").replace("\r", "\n")
+        typed_chars = 0
+        for ch in utf16:
+            if user32.GetForegroundWindow() != hwnd:
+                return {
+                    "ok": False,
+                    "wrong_window_prevented": True,
+                    "typed_chars": typed_chars,
+                    "error": f"Focus changed away from target window after {typed_chars} chars; typing paused safely.",
+                }
+            if ch == "\n":
+                arr = (INPUT * 2)(
+                    INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=VK_RETURN, wScan=0, dwFlags=0, time=0, dwExtraInfo=0)),
+                    INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=VK_RETURN, wScan=0, dwFlags=KEYEVENTF_KEYUP, time=0, dwExtraInfo=0)),
+                )
+                user32.SendInput(2, arr, ctypes.sizeof(INPUT))
+            else:
+                # Encode to UTF-16 code units so surrogate pairs / emoji work safely
+                raw_u16 = ch.encode("utf-16-le")
+                for i in range(0, len(raw_u16), 2):
+                    code_unit = int.from_bytes(raw_u16[i:i+2], "little")
+                    arr = (INPUT * 2)(
+                        INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=0, wScan=code_unit, dwFlags=KEYEVENTF_UNICODE, time=0, dwExtraInfo=0)),
+                        INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=0, wScan=code_unit, dwFlags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time=0, dwExtraInfo=0)),
+                    )
+                    user32.SendInput(2, arr, ctypes.sizeof(INPUT))
+            typed_chars += 1
+            if delay_s > 0:
+                time.sleep(delay_s)
+
+        return {"ok": True, "typed_chars": typed_chars}
+
+    def read_uia_text(self, hwnd: int, automation_id: Optional[str] = None, timeout: int = 8) -> Dict[str, Any]:
+        """Reads visible text from a window via Windows UI Automation (semantic, coordinate-free)."""
+        if sys.platform != "win32" or not hwnd:
+            return {"ok": False, "error": "Invalid hwnd or non-Windows platform."}
+        aid_esc = (automation_id or "").replace("'", "''")
+        ps = (
+            "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; "
+            f"$el = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]{int(hwnd)}); "
+            "if (-not $el) { exit 2 }; "
+        )
+        if aid_esc:
+            ps += (
+                f"$cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, '{aid_esc}'); "
+                "$hit = $el.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond); "
+                "if (-not $hit) { exit 3 }; "
+                "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
+                "Write-Output $hit.Current.Name"
+            )
+        else:
+            ps += (
+                "$docCond = New-Object System.Windows.Automation.OrCondition("
+                "(New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)),"
+                "(New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))"
+                "); "
+                "$hit = $el.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $docCond); "
+                "if (-not $hit) { exit 3 }; "
+                "$txt = ''; "
+                "$tp = $null; "
+                "if ($hit.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$tp)) { $txt = $tp.DocumentRange.GetText(-1) } "
+                "else { $vp = $null; if ($hit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) { $txt = $vp.Current.Value } else { $txt = $hit.Current.Name } }; "
+                "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
+                "Write-Output $txt"
+            )
+        try:
+            r = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-Command", ps],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+            )
+            if r.returncode == 0:
+                return {"ok": True, "text": r.stdout.rstrip("\r\n")}
+            return {"ok": False, "error": f"UIA readback exited {r.returncode}: {r.stderr.strip()}"}
+        except Exception as exc:
+            return {"ok": False, "error": f"UIA readback failed: {exc}"}
+
+    @staticmethod
+    def parse_natural_math(expression: str) -> Tuple[Optional[str], Optional[float], Optional[str]]:
+        """
+        Safely parses natural-language arithmetic expressions (NO eval!) into (calc_keys, numeric_result, error).
+        Supports: into, times, multiplied by, x, plus, minus, divided by, over, percentage / % of.
+        """
+        import ast
+        import operator
+
+        raw = (expression or "").strip().lower()
+        raw = raw.rstrip("?.! ")
+        raw = re.sub(r"^(?:calculate|compute|what\s+is|solve|evaluate)\s+", "", raw).strip()
+        # Handle "X percent of Y" / "X% of Y"
+        m_pct = re.match(r"^(\d+(?:\.\d+)?)\s*(?:percent|percentage|%)\s+of\s+(\d+(?:\.\d+)?)$", raw)
+        if m_pct:
+            a, b = float(m_pct.group(1)), float(m_pct.group(2))
+            return f"{a}*{b}/100", (a * b) / 100.0, None
+
+        s = raw
+        s = re.sub(r"\bmultiplied\s+by\b", "*", s)
+        s = re.sub(r"\bdivided\s+by\b", "/", s)
+        s = re.sub(r"\binto\b|\btimes\b|\bby\b", "*", s)
+        s = re.sub(r"\bplus\b|\badd(?:ed\s+to)?\b", "+", s)
+        s = re.sub(r"\bminus\b|\bsubtract\b", "-", s)
+        s = re.sub(r"\bover\b", "/", s)
+        s = s.replace("×", "*").replace("÷", "/").replace("−", "-")
+        s = re.sub(r"(?<=\d)\s*x\s*(?=\d)", "*", s)
+        s = re.sub(r"\s+", "", s)
+        if not re.match(r"^[0-9+\-*/().]+$", s):
+            return None, None, f"Unsupported arithmetic expression: '{expression}'"
+
+        ops = {
+            ast.Add: operator.add,
+            ast.Sub: operator.sub,
+            ast.Mult: operator.mul,
+            ast.Div: operator.truediv,
+            ast.USub: operator.neg,
+            ast.UAdd: operator.pos,
+        }
+
+        def _eval_node(node):
+            if isinstance(node, ast.Expression):
+                return _eval_node(node.body)
+            if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+                return float(node.value)
+            if isinstance(node, ast.BinOp) and type(node.op) in ops:
+                right = _eval_node(node.right)
+                if isinstance(node.op, ast.Div) and right == 0:
+                    raise ZeroDivisionError("Division by zero")
+                return ops[type(node.op)](_eval_node(node.left), right)
+            if isinstance(node, ast.UnaryOp) and type(node.op) in ops:
+                return ops[type(node.op)](_eval_node(node.operand))
+            raise ValueError("Disallowed AST node")
+
+        try:
+            tree = ast.parse(s, mode="eval")
+            val = _eval_node(tree)
+            return s, val, None
+        except Exception as exc:
+            return None, None, f"Failed to parse '{expression}': {exc}"
+
+    def _find_app_hwnd_exact(self, app_id: str) -> Optional[int]:
+        """Finds a usable top-level window handle for a registered app."""
+        from core.app_registry import app_registry
+        app = app_registry.resolve_app(app_id)
+        if not app:
+            return None
+        procs = app_registry.get_running_processes(app.get("process_names") or [])
+        if not procs:
+            return None
+        hwnds = app_registry.get_window_handles([p.pid for p in procs])
+        return hwnds[0][0] if hwnds else None
+
+    def calculator_execute(self, expression: str, reuse_existing: bool = True) -> Dict[str, Any]:
+        """Opens/reuses Windows Calculator, enters expression, verifies displayed result via UIA (fallback Ctrl+C)."""
+        from core.app_registry import app_registry
+
+        calc_keys, expected, err = self.parse_natural_math(expression)
+        if err or calc_keys is None or expected is None:
+            return {"ok": False, "status": "FAILED", "error": err or "Invalid math expression."}
+
+        launch_res = app_registry.open_application("calculator", reuse_existing=reuse_existing, focus=True)
+        if not launch_res.get("ok"):
+            return {"ok": False, "status": "FAILED", "error": launch_res.get("error", "Could not launch Calculator.")}
+
+        hwnd = launch_res.get("hwnd") or self._find_app_hwnd_exact("calculator")
+        if not hwnd:
+            return {"ok": False, "status": "FAILED", "error": "Calculator launched but no usable window handle found."}
+
+        if not self.focus_and_verify(hwnd):
+            return {"ok": False, "status": "FAILED", "wrong_window_prevented": True, "error": "Could not verify Calculator foreground focus."}
+
+        time.sleep(0.35)
+        VK_ESCAPE = 0x1B
+        VK_RETURN = 0x0D
+        VK_CONTROL = 0x11
+        VK_C = 0x43
+
+        # Clear existing expression with Escape
+        self.send_vk_verified(hwnd, VK_ESCAPE)
+        time.sleep(0.1)
+
+        type_res = self.send_unicode_text_verified(hwnd, calc_keys, char_delay_ms=25)
+        if not type_res.get("ok"):
+            return {"ok": False, "status": "FAILED", **type_res}
+        time.sleep(0.12)
+        self.send_vk_verified(hwnd, VK_RETURN)
+        time.sleep(0.35)
+
+        # Read back actual displayed result via semantic UIA (AutomationId='CalculatorResults')
+        displayed_raw = ""
+        read_method = "none"
+        uia = self.read_uia_text(hwnd, automation_id="CalculatorResults", timeout=8)
+        if uia.get("ok") and uia.get("text"):
+            displayed_raw = uia["text"].strip()
+            read_method = "uia"
+        else:
+            # Fallback: Ctrl+C with clipboard save/restore
+            prev_clip = self._get_clipboard_text()
+            self.send_vk_verified(hwnd, VK_C, mods=[VK_CONTROL])
+            time.sleep(0.15)
+            copied = (self._get_clipboard_text() or "").strip()
+            if prev_clip is not None:
+                self._set_clipboard_text(prev_clip)
+            if copied:
+                displayed_raw = copied
+                read_method = "clipboard"
+
+        # Parse numeric value from "Display is 4,800"
+        digits_match = re.search(r"-?\d[\d,]*(?:\.\d+)?", displayed_raw)
+        observed_num: Optional[float] = None
+        if digits_match:
+            try:
+                observed_num = float(digits_match.group(0).replace(",", ""))
+            except ValueError:
+                pass
+
+        expected_str = str(int(expected)) if expected.is_integer() else f"{expected:.6g}"
+        verified = observed_num is not None and abs(observed_num - expected) < 1e-6
+
+        return {
+            "ok": verified,
+            "status": "VERIFIED" if verified else "UNVERIFIED",
+            "app": "Calculator",
+            "hwnd": hwnd,
+            "reused_existing": bool(launch_res.get("already_running")),
+            "expression_input": expression,
+            "expression_sent": calc_keys,
+            "expected_result": expected_str,
+            "displayed_raw": displayed_raw,
+            "observed_result": (str(int(observed_num)) if observed_num is not None and observed_num.is_integer() else (str(observed_num) if observed_num is not None else "")),
+            "readback_method": read_method,
+            "message": (
+                f"Calculator executed {calc_keys} and displays {expected_str}."
+                if verified
+                else f"Calculator ran {calc_keys} (expected {expected_str}, observed '{displayed_raw}')."
+            ),
+        }
+
+    def notepad_write_text(
+        self,
+        text: str,
+        append: bool = False,
+        reuse_existing: bool = True,
+        new_document: bool = False,
+    ) -> Dict[str, Any]:
+        """Opens/reuses Notepad, optionally opens a fresh unsaved tab, inserts text safely, and verifies via readback."""
+        from core.app_registry import app_registry
+
+        if not text:
+            return {"ok": False, "status": "FAILED", "error": "Text to insert cannot be empty."}
+
+        launch_res = app_registry.open_application("notepad", reuse_existing=reuse_existing, focus=True)
+        if not launch_res.get("ok"):
+            return {"ok": False, "status": "FAILED", "error": launch_res.get("error", "Could not launch Notepad.")}
+
+        hwnd = launch_res.get("hwnd") or self._find_app_hwnd_exact("notepad")
+        if not hwnd:
+            return {"ok": False, "status": "FAILED", "error": "Notepad launched but no usable window handle found."}
+
+        if not self.focus_and_verify(hwnd):
+            return {"ok": False, "status": "FAILED", "wrong_window_prevented": True, "error": "Could not verify Notepad foreground focus."}
+
+        time.sleep(0.45)
+        VK_CONTROL = 0x11
+        VK_N = 0x4E
+        VK_END = 0x23
+        VK_A = 0x41
+        VK_C = 0x43
+        VK_V = 0x56
+
+        # Protect existing user documents: open a new unsaved tab when requested or if reused & not appending
+        if new_document or (not append and launch_res.get("already_running")):
+            self.send_vk_verified(hwnd, VK_N, mods=[VK_CONTROL])
+            time.sleep(0.35)
+        elif append:
+            self.send_vk_verified(hwnd, VK_END, mods=[VK_CONTROL])
+            time.sleep(0.1)
+
+        # For short/medium text, use verified char-by-char Unicode SendInput (15ms pacing prevents Win11 Notepad drops).
+        # For very long paragraphs (>300 chars), use clipboard paste with backup & restore for speed and fidelity.
+        if len(text) > 300:
+            prev_clip = self._get_clipboard_text()
+            try:
+                if not self._set_clipboard_text(text):
+                    return {"ok": False, "status": "FAILED", "error": "Failed to stage text on clipboard."}
+                paste_res = self.send_vk_verified(hwnd, VK_V, mods=[VK_CONTROL])
+                time.sleep(0.25)
+                if not paste_res.get("ok"):
+                    return {"ok": False, "status": "FAILED", **paste_res}
+                insert_method = "clipboard_paste"
+            finally:
+                if prev_clip is not None:
+                    self._set_clipboard_text(prev_clip)
+        else:
+            type_res = self.send_unicode_text_verified(hwnd, text, char_delay_ms=15)
+            if not type_res.get("ok"):
+                return {"ok": False, "status": "FAILED", **type_res}
+            insert_method = "sendinput_unicode"
+
+        time.sleep(0.25)
+        # Verify inserted text via semantic UIA readback (fallback Ctrl+A, Ctrl+C with clipboard restore)
+        readback_text = ""
+        read_method = "none"
+        uia = self.read_uia_text(hwnd, automation_id=None, timeout=8)
+        if uia.get("ok") and uia.get("text"):
+            readback_text = uia["text"]
+            read_method = "uia"
+        else:
+            prev_clip = self._get_clipboard_text()
+            try:
+                self.send_vk_verified(hwnd, VK_A, mods=[VK_CONTROL])
+                time.sleep(0.1)
+                self.send_vk_verified(hwnd, VK_C, mods=[VK_CONTROL])
+                time.sleep(0.15)
+                readback_text = self._get_clipboard_text() or ""
+                read_method = "clipboard"
+            finally:
+                if prev_clip is not None:
+                    self._set_clipboard_text(prev_clip)
+
+        norm_expected = " ".join(text.split())
+        norm_observed = " ".join(readback_text.split())
+        verified = bool(norm_expected) and norm_expected in norm_observed
+
+        return {
+            "ok": verified,
+            "status": "VERIFIED" if verified else "UNVERIFIED",
+            "app": "Notepad",
+            "hwnd": hwnd,
+            "insert_method": insert_method,
+            "readback_method": read_method,
+            "expected_preview": text[:160],
+            "observed_preview": readback_text[:200],
+            "message": (
+                f"Inserted and verified text in Notepad ({insert_method}, {read_method} readback)."
+                if verified
+                else f"Text dispatched to Notepad via {insert_method}, but exact readback could not be confirmed."
+            ),
+        }
 
 
 def shutil_which(cmd: str) -> Optional[str]:

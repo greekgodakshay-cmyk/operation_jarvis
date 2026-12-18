@@ -34,7 +34,8 @@ WEATHER_PATTERNS = [
 ]
 
 PERSONAL_MEMORY_PATTERNS = [
-    r"\b(student internship portal|mr mysto|mysto|my project|my workouts|my training|my routine|my calendar|my tasks|btu|4th sem|cse exam)\b"
+    r"\b(student internship portal|mr mysto|mysto|my project|my workouts|my training|my routine|my calendar|my tasks|btu|4th sem|cse exam)\b",
+    r"\b(who am i|who i am|about me|tell me about myself|what do you know about me|my identity|my name|my height|my weight|my age|my birthday|my diet|my macros|my stats|my goals|my philosophy|my values|my principles|my beliefs|my background|my profile|my preferences|my education|my career|my ambitions|my personality|my mindset|my habits)\b",
 ]
 
 REDDIT_COMMUNITY_PATTERNS = [

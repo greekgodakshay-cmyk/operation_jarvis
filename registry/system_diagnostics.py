@@ -15,7 +15,9 @@ def tool_windows_diagnostics(
 ) -> Dict[str, Any]:
     """
     Inspects Windows 11 system diagnostics safely:
-    - 'system_info': CPU, RAM, disk, and GPU VRAM utilization.
+    - 'system_info': CPU, RAM, disk, and live GPU VRAM utilization.
+    - 'battery': Current charge, AC status, design/full-charge capacity, battery health %, and cycle count.
+    - 'storage': All mounted storage drives with free/total/used metrics.
     - 'event_logs': Recent Windows System/Application warning and error events.
     - 'network_ports': Active TCP listening ports and local sockets.
     - 'services': Windows service health and status.
@@ -23,14 +25,157 @@ def tool_windows_diagnostics(
     dtype = diagnostic_type.lower().strip()
     limit = max(1, min(limit, 50))  # bounded limit
 
-    if dtype in ("system_info", "telemetry", "hardware"):
-        # Hardware Telemetry
+    if dtype in ("battery", "battery_health", "battery_status", "power"):
+        import tempfile
+        import xml.etree.ElementTree as ET
+
+        bat_psutil = None
+        try:
+            bat_psutil = psutil.sensors_battery()
+        except Exception:
+            bat_psutil = None
+
+        result: Dict[str, Any] = {
+            "ok": True,
+            "diagnostic_type": "battery",
+            "battery_present": bat_psutil is not None,
+            "charge_percent": round(float(bat_psutil.percent), 1) if bat_psutil is not None else None,
+            "plugged_in": bool(bat_psutil.power_plugged) if bat_psutil is not None else None,
+            "secs_left": int(bat_psutil.secsleft) if (bat_psutil is not None and bat_psutil.secsleft not in (-1, -2)) else None,
+            "design_capacity_mwh": None,
+            "full_charge_capacity_mwh": None,
+            "health_percent": None,
+            "cycle_count": None,
+            "chemistry": None,
+            "source": "psutil",
+        }
+
+        # Query real battery report XML in an isolated temp path and clean up immediately
+        tmp_xml = os.path.join(tempfile.gettempdir(), f"jarvis_battery_{os.getpid()}.xml")
+        try:
+            proc = subprocess.run(
+                ["powercfg.exe", "/batteryreport", "/xml", "/output", tmp_xml],
+                capture_output=True, text=True, timeout=12,
+            )
+            if proc.returncode == 0 and os.path.isfile(tmp_xml):
+                tree = ET.parse(tmp_xml)
+                root = tree.getroot()
+                ns_strip = lambda tag: tag.split("}", 1)[-1] if "}" in tag else tag
+                for elem in root.iter():
+                    t = ns_strip(elem.tag)
+                    txt = (elem.text or "").strip()
+                    if not txt:
+                        continue
+                    if t == "DesignCapacity" and result["design_capacity_mwh"] is None:
+                        try:
+                            result["design_capacity_mwh"] = int(txt)
+                        except ValueError:
+                            pass
+                    elif t == "FullChargeCapacity" and result["full_charge_capacity_mwh"] is None:
+                        try:
+                            result["full_charge_capacity_mwh"] = int(txt)
+                        except ValueError:
+                            pass
+                    elif t == "CycleCount" and result["cycle_count"] is None:
+                        try:
+                            val = int(txt)
+                            if val > 0:
+                                result["cycle_count"] = val
+                        except ValueError:
+                            pass
+                    elif t == "Chemistry" and result["chemistry"] is None:
+                        result["chemistry"] = txt
+                result["source"] = "powercfg_xml+psutil"
+        except Exception as exc:
+            result["powercfg_note"] = str(exc)
+        finally:
+            try:
+                if os.path.isfile(tmp_xml):
+                    os.remove(tmp_xml)
+            except Exception:
+                pass
+
+        # Fallback to Win32 CIM WMI if powercfg XML lacked capacities
+        if result["design_capacity_mwh"] is None or result["full_charge_capacity_mwh"] is None:
+            try:
+                cim = subprocess.run(
+                    [
+                        "powershell.exe", "-NoProfile", "-Command",
+                        "Get-CimInstance -Namespace root\\wmi -ClassName BatteryStaticData,BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object DesignedCapacity,FullChargedCapacity | ConvertTo-Json -Compress"
+                    ],
+                    capture_output=True, text=True, timeout=8,
+                )
+                if cim.returncode == 0 and cim.stdout.strip():
+                    data = json.loads(cim.stdout)
+                    items = data if isinstance(data, list) else [data]
+                    for it in items:
+                        if isinstance(it, dict):
+                            if it.get("DesignedCapacity") and result["design_capacity_mwh"] is None:
+                                result["design_capacity_mwh"] = int(it["DesignedCapacity"])
+                            if it.get("FullChargedCapacity") and result["full_charge_capacity_mwh"] is None:
+                                result["full_charge_capacity_mwh"] = int(it["FullChargedCapacity"])
+                    result["source"] = result["source"] + "+wmi"
+            except Exception:
+                pass
+
+        dc = result["design_capacity_mwh"]
+        fc = result["full_charge_capacity_mwh"]
+        if dc and fc and dc > 0:
+            result["health_percent"] = round((fc / dc) * 100.0, 2)
+            result["battery_present"] = True
+
+        if not result["battery_present"] and dc is None and fc is None:
+            result["ok"] = False
+            result["error"] = "No battery telemetry detected on this system."
+        return result
+
+    elif dtype in ("storage", "disks", "drives", "disk"):
+        drives = []
+        for part in psutil.disk_partitions(all=False):
+            if "cdrom" in part.opts or not part.fstype:
+                continue
+            try:
+                du = psutil.disk_usage(part.mountpoint)
+                drives.append({
+                    "mount": part.mountpoint,
+                    "device": part.device,
+                    "fstype": part.fstype,
+                    "total_gb": round(du.total / (1024**3), 2),
+                    "used_gb": round(du.used / (1024**3), 2),
+                    "free_gb": round(du.free / (1024**3), 2),
+                    "percent_used": du.percent,
+                })
+            except Exception:
+                continue
+        return {"ok": True, "diagnostic_type": "storage", "count": len(drives), "drives": drives}
+
+    elif dtype in ("system_info", "telemetry", "hardware"):
+        # Hardware Telemetry (live GPU query instead of static placeholder)
         vm = psutil.virtual_memory()
         disk = psutil.disk_usage("C:\\")
-        
-        # GPU detection
-        gpu_info = "NVIDIA GeForce RTX 4050 6GB Laptop GPU"
-        vram_info = {"total_mb": 6144, "status": "operational"}
+        gpu_info = "Unknown GPU"
+        vram_info: Dict[str, Any] = {"status": "unavailable"}
+        try:
+            from core.model_lifecycle import ModelLifecycleController
+            gt = ModelLifecycleController().get_gpu_telemetry()
+            if gt and gt.get("available"):
+                gpu_info = gt.get("gpu_name") or "NVIDIA GPU"
+                vram_info = {
+                    "used_mb": gt.get("memory_used_mib"),
+                    "free_mb": gt.get("memory_free_mib"),
+                    "total_mb": gt.get("memory_total_mib"),
+                    "utilization_percent": gt.get("utilization_percent"),
+                    "temperature_c": gt.get("temperature_c"),
+                    "status": "operational",
+                }
+        except Exception as exc:
+            vram_info = {"status": "error", "error": str(exc)}
+
+        bat = None
+        try:
+            bat = psutil.sensors_battery()
+        except Exception:
+            bat = None
 
         return {
             "ok": True,
@@ -44,6 +189,8 @@ def tool_windows_diagnostics(
             "ram_percent": vm.percent,
             "disk_c_total_gb": round(disk.total / (1024**3), 2),
             "disk_c_free_gb": round(disk.free / (1024**3), 2),
+            "battery_charge_percent": round(float(bat.percent), 1) if bat else None,
+            "battery_plugged_in": bool(bat.power_plugged) if bat else None,
             "gpu": gpu_info,
             "vram": vram_info
         }
@@ -169,5 +316,5 @@ def tool_windows_diagnostics(
     else:
         return {
             "ok": False,
-            "error": f"Unknown diagnostic_type '{diagnostic_type}'. Supported: 'system_info', 'event_logs', 'network_ports', 'services'."
+            "error": f"Unknown diagnostic_type '{diagnostic_type}'. Supported: 'system_info', 'battery', 'storage', 'event_logs', 'network_ports', 'services'."
         }

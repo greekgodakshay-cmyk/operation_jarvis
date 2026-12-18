@@ -90,14 +90,14 @@ CORE_PROTOCOLS: Dict[str, Dict[str, Any]] = {
     "notepad": {
         "app_id": "notepad",
         "name": "Notepad",
-        "aliases": ["notepad", "text editor"],
+        "aliases": ["notepad", "text editor", "windows notepad"],
         "executable_path": r"C:\Windows\System32\notepad.exe",
-        "app_user_model_id": None,
+        "app_user_model_id": "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
         "protocol_uri": None,
-        "launch_method": "exe",
+        "launch_method": "uwp",
         "process_names": ["Notepad.exe", "notepad.exe"],
         "permission_tier": "registered_safe",
-        "allowed_capabilities": ["open", "focus", "close"],
+        "allowed_capabilities": ["open", "focus", "close", "type"],
     },
     "calculator": {
         "app_id": "calculator",
@@ -491,8 +491,8 @@ class WindowsAppRegistry:
             "executable_path": exe_path,
         }
 
-    def open_application(self, app_query: str) -> Dict[str, Any]:
-        """Launches a verified registered Windows application and confirms startup."""
+    def open_application(self, app_query: str, reuse_existing: bool = True, focus: bool = True) -> Dict[str, Any]:
+        """Launches a verified registered Windows application and confirms startup (with exe->uwp fallback)."""
         app = self.resolve_app(app_query)
         if not app:
             return {
@@ -506,95 +506,186 @@ class WindowsAppRegistry:
         proc_names = app.get("process_names") or []
         running_before = self.get_running_processes(proc_names) if proc_names else []
 
-        # Focus if single-instance browser/app is already open
-        if running_before and app["app_id"] in ("google_chrome", "microsoft_edge", "visual_studio_code", "davinci_resolve"):
+        # Reuse existing visible instance when requested
+        reuse_ids = ("google_chrome", "microsoft_edge", "visual_studio_code", "davinci_resolve", "notepad", "calculator", "opensky")
+        if reuse_existing and running_before and app["app_id"] in reuse_ids:
             pids = [p.pid for p in running_before]
             hwnds = self.get_window_handles(pids)
-            if hwnds and user32:
-                user32.ShowWindow(hwnds[0][0], SW_RESTORE)
-                user32.SetForegroundWindow(hwnds[0][0])
-            self._last_opened_app_id = app["app_id"]
-            self._last_opened_pids = pids
-            return {
-                "ok": True,
-                "status": "VERIFIED",
-                "already_running": True,
-                "app": name,
-                "app_id": app["app_id"],
-                "pids": pids,
-                "window_title": hwnds[0][1] if hwnds else "",
-                "message": f"{name} is already running and has been brought to focus.",
-            }
+            if hwnds:
+                focused = False
+                if focus and user32:
+                    focused = self._force_foreground(hwnds[0][0])
+                self._last_opened_app_id = app["app_id"]
+                self._last_opened_pids = pids
+                return {
+                    "ok": True,
+                    "status": "VERIFIED",
+                    "already_running": True,
+                    "app": name,
+                    "app_id": app["app_id"],
+                    "pids": pids,
+                    "hwnd": hwnds[0][0],
+                    "window_title": hwnds[0][1],
+                    "foreground": focused,
+                    "message": f"{name} is already running and has been brought to focus.",
+                }
 
         method = app.get("launch_method", "exe")
         exe = app.get("executable_path")
         aumid = app.get("app_user_model_id")
         proto = app.get("protocol_uri")
 
-        try:
-            if method == "exe" and exe:
-                if not os.path.isfile(exe):
-                    return {"ok": False, "status": "FAILED", "error": f"Verified executable missing: {exe}"}
-                proc = subprocess.Popen(
-                    [exe],
-                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
-                    close_fds=True,
-                    shell=False,
-                )
-                launched_pid = proc.pid
-            elif method == "uwp" and aumid:
-                proc = subprocess.Popen(
-                    [r"C:\Windows\explorer.exe", f"shell:AppsFolder\\{aumid}"],
-                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
-                    close_fds=True,
-                    shell=False,
-                )
-                launched_pid = proc.pid
-            elif method == "protocol" and proto and re.match(r"^[a-z0-9-]+:$", proto):
-                os.startfile(proto)
-                launched_pid = None
-            else:
-                return {"ok": False, "status": "FAILED", "error": f"No valid launch target for {name}."}
-        except Exception as exc:
-            return {"ok": False, "status": "FAILED", "error": f"Failed to launch {name}: {exc}"}
+        # Prefer UWP activation for packaged Notepad even if a stale cache entry had launch_method='exe'
+        if app["app_id"] == "notepad" and aumid and "!" in aumid:
+            method = "uwp"
 
-        # Verify process and/or visible window started
-        verified_pids: List[int] = []
-        window_title = ""
-        for _ in range(15):  # up to 4.5s
-            time.sleep(0.3)
-            if proc_names:
-                procs = self.get_running_processes(proc_names)
-                if procs:
-                    verified_pids = [p.pid for p in procs]
-                    hwnds = self.get_window_handles(verified_pids)
-                    if hwnds:
-                        window_title = hwnds[0][1]
-                        break
-            elif launched_pid and psutil.pid_exists(launched_pid):
-                verified_pids = [launched_pid]
-                break
+        def _try_launch(selected_method: str) -> Tuple[bool, Optional[int], str]:
+            try:
+                if selected_method == "exe" and exe:
+                    if not os.path.isfile(exe):
+                        return False, None, f"Verified executable missing: {exe}"
+                    proc = subprocess.Popen(
+                        [exe],
+                        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
+                        close_fds=True,
+                        shell=False,
+                    )
+                    return True, proc.pid, ""
+                elif selected_method == "uwp" and aumid:
+                    proc = subprocess.Popen(
+                        [r"C:\Windows\explorer.exe", f"shell:AppsFolder\\{aumid}"],
+                        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
+                        close_fds=True,
+                        shell=False,
+                    )
+                    return True, proc.pid, ""
+                elif selected_method == "protocol" and proto and re.match(r"^[a-z0-9-]+:$", proto):
+                    os.startfile(proto)
+                    return True, None, ""
+                return False, None, f"No valid launch target for {name} (method={selected_method})."
+            except Exception as exc:
+                return False, None, f"Failed to launch {name}: {exc}"
 
-        if verified_pids or method == "protocol":
-            self._last_opened_app_id = app["app_id"]
-            self._last_opened_pids = verified_pids
-            return {
-                "ok": True,
-                "status": "VERIFIED",
-                "app": name,
-                "app_id": app["app_id"],
-                "launch_method": method,
-                "executable_path": exe,
-                "pids": verified_pids,
-                "window_title": window_title,
-                "message": f"{name} launched and verified running.",
-            }
+        attempts = [method]
+        if method == "exe" and aumid and "!" in str(aumid):
+            attempts.append("uwp")
+        elif method == "uwp" and exe and os.path.isfile(exe):
+            attempts.append("exe")
+
+        last_err = ""
+        for attempt_method in attempts:
+            started, launched_pid, err = _try_launch(attempt_method)
+            if not started:
+                last_err = err
+                continue
+
+            # Verify process and/or visible window started
+            verified_pids: List[int] = []
+            verified_hwnd: Optional[int] = None
+            window_title = ""
+            for _ in range(18):  # up to 5.4s
+                time.sleep(0.3)
+                if proc_names:
+                    procs = self.get_running_processes(proc_names)
+                    if procs:
+                        verified_pids = [p.pid for p in procs]
+                        hwnds = self.get_window_handles(verified_pids)
+                        if hwnds:
+                            verified_hwnd = hwnds[0][0]
+                            window_title = hwnds[0][1]
+                            break
+                elif launched_pid and psutil.pid_exists(launched_pid):
+                    verified_pids = [launched_pid]
+                    break
+
+            if verified_pids or attempt_method == "protocol":
+                focused = False
+                if focus and verified_hwnd and user32:
+                    focused = self._force_foreground(verified_hwnd)
+                self._last_opened_app_id = app["app_id"]
+                self._last_opened_pids = verified_pids
+                return {
+                    "ok": True,
+                    "status": "VERIFIED",
+                    "app": name,
+                    "app_id": app["app_id"],
+                    "launch_method": attempt_method,
+                    "executable_path": exe,
+                    "pids": verified_pids,
+                    "hwnd": verified_hwnd,
+                    "window_title": window_title,
+                    "window_available": verified_hwnd is not None,
+                    "foreground": focused,
+                    "message": f"{name} launched and verified running.",
+                }
+            last_err = f"{name} was initiated via {attempt_method} but running window could not be verified within 5.4s."
 
         return {
             "ok": False,
             "status": "FAILED",
             "app": name,
-            "error": f"{name} was initiated but running process could not be verified within 4.5s.",
+            "error": last_err or f"Failed to launch {name}.",
+        }
+
+    def _force_foreground(self, hwnd: int) -> bool:
+        """Brings hwnd to foreground and verifies GetForegroundWindow() == hwnd."""
+        if not user32 or not hwnd:
+            return False
+        try:
+            user32.ShowWindow(hwnd, SW_RESTORE)
+            user32.SetForegroundWindow(hwnd)
+            if user32.GetForegroundWindow() == hwnd:
+                return True
+            # Safe AttachThreadInput fallback when Windows blocks background foreground theft
+            fg = user32.GetForegroundWindow()
+            cur_tid = ctypes.windll.kernel32.GetCurrentThreadId()
+            fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+            target_tid = user32.GetWindowThreadProcessId(hwnd, None)
+            if fg_tid and fg_tid != cur_tid:
+                user32.AttachThreadInput(cur_tid, fg_tid, True)
+            if target_tid and target_tid != cur_tid:
+                user32.AttachThreadInput(cur_tid, target_tid, True)
+            try:
+                user32.BringWindowToTop(hwnd)
+                user32.SetForegroundWindow(hwnd)
+            finally:
+                if fg_tid and fg_tid != cur_tid:
+                    user32.AttachThreadInput(cur_tid, fg_tid, False)
+                if target_tid and target_tid != cur_tid:
+                    user32.AttachThreadInput(cur_tid, target_tid, False)
+            time.sleep(0.08)
+            return user32.GetForegroundWindow() == hwnd
+        except Exception:
+            return False
+
+    def get_app_state(self, app_query: str) -> Dict[str, Any]:
+        """Distinguishes installed/discoverable/launchable/running/window_available/foreground/interaction_supported."""
+        app = self.resolve_app(app_query)
+        if not app:
+            return {"ok": False, "installed": False, "discoverable": False, "launchable": False, "running": False, "window_available": False, "foreground": False, "interaction_supported": False}
+        procs = self.get_running_processes(app.get("process_names") or [])
+        pids = [p.pid for p in procs]
+        hwnds = self.get_window_handles(pids) if pids else []
+        fg = user32.GetForegroundWindow() if user32 else 0
+        is_fg = any(h == fg for h, _ in hwnds)
+        launchable = bool(
+            (app.get("executable_path") and os.path.isfile(app["executable_path"]))
+            or app.get("app_user_model_id")
+            or app.get("protocol_uri")
+        )
+        return {
+            "ok": True,
+            "app_id": app["app_id"],
+            "name": app["name"],
+            "installed": True,
+            "discoverable": True,
+            "launchable": launchable,
+            "running": bool(procs),
+            "window_available": bool(hwnds),
+            "hwnd": hwnds[0][0] if hwnds else None,
+            "window_title": hwnds[0][1] if hwnds else "",
+            "foreground": is_fg,
+            "interaction_supported": app["app_id"] in ("notepad", "calculator", "microsoft_edge", "google_chrome"),
         }
 
     def close_last_opened(self) -> Dict[str, Any]:
@@ -646,9 +737,18 @@ class WindowsAppRegistry:
         pids = [p.pid for p in procs]
         hwnds = self.get_window_handles(pids)
         if hwnds and user32:
-            user32.ShowWindow(hwnds[0][0], SW_RESTORE)
-            user32.SetForegroundWindow(hwnds[0][0])
-            return {"ok": True, "status": "VERIFIED", "app": app["name"], "window_title": hwnds[0][1], "message": f"Switched to {app['name']}."}
+            hwnd, title = hwnds[0]
+            focused = self._force_foreground(hwnd)
+            return {
+                "ok": True,
+                "status": "VERIFIED" if focused else "PARTIAL",
+                "app": app["name"],
+                "app_id": app["app_id"],
+                "hwnd": hwnd,
+                "window_title": title,
+                "foreground": focused,
+                "message": f"Switched to {app['name']}." if focused else f"Restored {app['name']} window (foreground lock prevented focus).",
+            }
         return {"ok": False, "status": "FAILED", "error": f"No visible window found for {app['name']}."}
 
 

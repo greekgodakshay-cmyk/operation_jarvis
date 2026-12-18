@@ -770,19 +770,96 @@ class BrowserAdapter:
             "message": "Connected to browser, but could not confirm an authenticated Gmail inbox session."
         }
 
+    def search_web_in_browser(
+        self,
+        query: str,
+        browser: str = "microsoft edge",
+        images: bool = False,
+    ) -> Dict[str, Any]:
+        """Deterministically opens a verified browser (Edge/Chrome) to an encoded web or image search URL."""
+        import subprocess
+        import time as _time
+        from urllib.parse import quote_plus
+        from core.app_registry import app_registry
+
+        q_clean = (query or "").strip()
+        if not q_clean:
+            return {"ok": False, "error": "Search query cannot be empty."}
+        encoded = quote_plus(q_clean)
+        b_lower = (browser or "microsoft edge").strip().lower()
+        is_edge = "edge" in b_lower or "msedge" in b_lower
+
+        if is_edge:
+            url = (
+                f"https://www.bing.com/images/search?q={encoded}"
+                if images
+                else f"https://www.bing.com/search?q={encoded}"
+            )
+            app_name = "microsoft edge"
+            fallback_exes = [
+                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            ]
+        else:
+            url = (
+                f"https://www.google.com/search?tbm=isch&q={encoded}"
+                if images
+                else f"https://www.google.com/search?q={encoded}"
+            )
+            app_name = "google chrome"
+            fallback_exes = [
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            ]
+
+        app = app_registry.resolve_app(app_name)
+        exe = app.get("executable_path") if app else None
+        if not exe or not os.path.isfile(exe):
+            exe = next((p for p in fallback_exes if os.path.isfile(p)), None)
+        if not exe:
+            return {"ok": False, "error": f"Verified browser executable not found for {app_name}."}
+
+        try:
+            subprocess.Popen(
+                [exe, url],
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
+                close_fds=True,
+                shell=False,
+            )
+        except Exception as exc:
+            return {"ok": False, "error": f"Failed to launch {app_name}: {exc}"}
+
+        # Verify browser process & visible window
+        proc_names = (app.get("process_names") if app else None) or (["msedge.exe"] if is_edge else ["chrome.exe"])
+        verified_pids: List[int] = []
+        window_title = ""
+        hwnd = None
+        for _ in range(15):
+            _time.sleep(0.3)
+            procs = app_registry.get_running_processes(proc_names)
+            if procs:
+                verified_pids = [p.pid for p in procs]
+                hwnds = app_registry.get_window_handles(verified_pids)
+                if hwnds:
+                    hwnd, window_title = hwnds[0]
+                    app_registry._force_foreground(hwnd)
+                    break
+
         return {
-            "ok": False,
-            "browser_access": "indeterminate",
-            "authenticated": False,
-            "status": "INDETERMINATE",
-            "error": "Session state indeterminate: Could not verify an authenticated Gmail inbox session.",
-            "chrome_environment": env_info,
-            "current_url": None,
-            "page_snapshot_summary": snap_content[:300] if snap_content else "No snapshot captured",
-            "target_date": target_date,
-            "emails_found": 0,
-            "emails": [],
-            "message": "Connected to browser, but could not confirm an authenticated Gmail inbox session."
+            "ok": bool(verified_pids),
+            "status": "VERIFIED" if verified_pids else "FAILED",
+            "app": "Microsoft Edge" if is_edge else "Google Chrome",
+            "search_query": q_clean,
+            "search_type": "images" if images else "web",
+            "url": url,
+            "pids": verified_pids,
+            "hwnd": hwnd,
+            "window_title": window_title,
+            "message": (
+                f"Opened {'Microsoft Edge' if is_edge else 'Google Chrome'} and searched {'images for ' if images else 'for '}{q_clean}."
+                if verified_pids
+                else f"Browser launch could not be verified for {app_name}."
+            ),
         }
 
 browser_adapter = BrowserAdapter()
