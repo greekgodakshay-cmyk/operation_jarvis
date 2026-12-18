@@ -121,6 +121,29 @@ APP_CATALOG = {
             "msedge.exe"
         ],
         "is_protocol": False
+    },
+    "brave": {
+        "name": "Brave",
+        "aliases": ["brave", "brave browser", "brave-browser"],
+        "process_names": ["brave.exe"],
+        "launch_targets": [
+            r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+            r"C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe"),
+            "brave.exe"
+        ],
+        "is_protocol": False
+    },
+    "firefox": {
+        "name": "Firefox",
+        "aliases": ["firefox", "mozilla firefox", "ff"],
+        "process_names": ["firefox.exe"],
+        "launch_targets": [
+            r"C:\Program Files\Mozilla Firefox\firefox.exe",
+            r"C:\Program Files (x86)\Mozilla Firefox\firefox.exe",
+            "firefox.exe"
+        ],
+        "is_protocol": False
     }
 }
 
@@ -238,156 +261,26 @@ class WindowsDesktopController:
         user32.EnumWindows(WNDENUMPROC(callback), 0)
         return hwnds
 
-    # --- 3. EXECUTION ACTIONS ---
-    def open_app(self, app_name: str) -> Dict[str, Any]:
-        """
-        Launches an application and verifies process or window creation.
-        """
-        app = self.resolve_app(app_name)
-        if not app:
-            msg = f"[FAILED] Application not found. No application was launched."
-            return {"ok": False, "status": "FAILED", "message": msg, "output": msg}
+    # --- 3. EXECUTION ACTIONS (delegated to canonical app_registry lifecycle manager) ---
+    def open_app(self, app_name: str, reuse_existing: bool = True, new_instance: bool = False) -> Dict[str, Any]:
+        """Launches or reuses a registered application via canonical app_registry."""
+        from core.app_registry import app_registry
+        res = app_registry.open_application(app_name, reuse_existing=reuse_existing, focus=True, new_instance=new_instance)
+        if res.get("ok"):
+            msg = f"[SUCCESS] {res.get('message') or (res.get('app', app_name) + ' is running.')}"
+            return {**res, "status": "SUCCESS", "message": msg, "output": msg}
+        msg = f"[FAILED] {res.get('error') or ('Failed to launch ' + app_name)}"
+        return {**res, "status": "FAILED", "message": msg, "output": msg}
 
-        display_name = app["name"]
-        print(f"[EXECUTING] Launching {display_name}...")
-
-        # If already running and is single-instance like Chrome, focus existing window
-        running_before = self.get_running_processes_by_names(app["process_names"])
-        if running_before and app_name.lower() in ["chrome", "google chrome", "browser"]:
-            # Focus existing window
-            pids = [p.pid for p in running_before]
-            hwnds = self.get_process_window_handles(pids)
-            if hwnds:
-                user32.ShowWindow(hwnds[0][0], SW_RESTORE)
-                user32.SetForegroundWindow(hwnds[0][0])
-                msg = f"[SUCCESS] {display_name} is running."
-                return {"ok": True, "status": "SUCCESS", "message": msg, "output": msg, "pids": pids}
-
-        # Launch mechanism
-        launched = False
-        target_path = None
-
-        # Check special new-window command (e.g. powershell or cmd in standalone window)
-        if "new_window_command" in app:
-            try:
-                subprocess.Popen(
-                    app["new_window_command"],
-                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
-                    shell=True
-                )
-                launched = True
-            except Exception as e:
-                pass
-
-        if not launched:
-            for t in app["launch_targets"]:
-                if app.get("is_protocol"):
-                    try:
-                        os.startfile(t)
-                        launched = True
-                        target_path = t
-                        break
-                    except Exception:
-                        continue
-                else:
-                    resolved_bin = t if os.path.isabs(t) and os.path.exists(t) else shutil_which(t)
-                    if resolved_bin and os.path.exists(resolved_bin):
-                        try:
-                            subprocess.Popen(
-                                [resolved_bin],
-                                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
-                                close_fds=True
-                            )
-                            launched = True
-                            target_path = resolved_bin
-                            break
-                        except Exception:
-                            continue
-
-        if not launched:
-            # Fallback to os.startfile on first target
-            try:
-                os.startfile(app["launch_targets"][0])
-                launched = True
-            except Exception as e:
-                msg = f"[FAILED] Failed to launch {display_name}: {e}"
-                return {"ok": False, "status": "FAILED", "message": msg, "output": msg}
-
-        # Verification step: Wait and verify process creation
-        verified = False
-        for _ in range(12):  # up to 3.6s
-            time.sleep(0.3)
-            current_procs = self.get_running_processes_by_names(app["process_names"])
-            if current_procs:
-                verified = True
-                break
-
-        if verified:
-            msg = f"[SUCCESS] {display_name} is running."
-            return {"ok": True, "status": "SUCCESS", "message": msg, "output": msg}
-        else:
-            # If protocol-based (like settings), startfile succeeded without error
-            if app.get("is_protocol"):
-                msg = f"[SUCCESS] {display_name} opened."
-                return {"ok": True, "status": "SUCCESS", "message": msg, "output": msg}
-            msg = f"[FAILED] {display_name} was initiated but running process could not be verified."
-            return {"ok": False, "status": "FAILED", "message": msg, "output": msg}
-
-    def close_app(self, app_name: str) -> Dict[str, Any]:
-        """
-        Gracefully closes the application first, then uses controlled termination.
-        Never terminates unrelated processes.
-        """
-        app = self.resolve_app(app_name)
-        if not app:
-            msg = f"[FAILED] Application '{app_name}' not found."
-            return {"ok": False, "status": "FAILED", "message": msg, "output": msg}
-
-        display_name = app["name"]
-        print(f"[EXECUTING] Closing {display_name}...")
-
-        target_procs = self.get_running_processes_by_names(app["process_names"])
-        if not target_procs:
-            msg = f"[SUCCESS] {display_name} is not running."
-            return {"ok": True, "status": "SUCCESS", "message": msg, "output": msg}
-
-        # 1. Graceful close: Post WM_CLOSE to main windows
-        pids = [p.pid for p in target_procs]
-        hwnds = self.get_process_window_handles(pids)
-        if user32 and hwnds:
-            for hwnd, _ in hwnds:
-                try:
-                    user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
-                except Exception:
-                    pass
-
-        # 2. Process graceful termination
-        for p in target_procs:
-            try:
-                p.terminate()
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                pass
-
-        # Wait up to 2 seconds for graceful exit
-        time.sleep(1.0)
-        remaining = self.get_running_processes_by_names(app["process_names"])
-
-        # 3. Controlled force kill only if graceful failed
-        if remaining:
-            for p in remaining:
-                try:
-                    p.kill()
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    pass
-            time.sleep(0.5)
-            remaining = self.get_running_processes_by_names(app["process_names"])
-
-        if not remaining:
-            msg = f"[SUCCESS] {display_name} closed."
-            return {"ok": True, "status": "SUCCESS", "message": msg, "output": msg}
-        else:
-            msg = f"[FAILED] {display_name} refused to close. {len(remaining)} processes remain."
-            return {"ok": False, "status": "FAILED", "message": msg, "output": msg}
+    def close_app(self, app_name: str, allow_force: bool = False) -> Dict[str, Any]:
+        """Gracefully closes an application via canonical app_registry without discarding unsaved data."""
+        from core.app_registry import app_registry
+        res = app_registry.close_application(app_name, allow_force=allow_force)
+        if res.get("ok"):
+            msg = f"[SUCCESS] {res.get('message') or (app_name + ' closed.')}"
+            return {**res, "status": "SUCCESS", "message": msg, "output": msg}
+        msg = f"[FAILED] {res.get('message') or res.get('error') or ('Could not close ' + app_name)}"
+        return {**res, "status": res.get("status", "FAILED"), "message": msg, "output": msg}
 
     def restart_app(self, app_name: str) -> Dict[str, Any]:
         """Restarts an application cleanly."""
@@ -420,62 +313,25 @@ class WindowsDesktopController:
             return {"ok": False, "status": "FAILED", "message": msg, "output": msg}
 
     def window_action(self, action: str, app_name: str) -> Dict[str, Any]:
-        """
-        Controls window state (focus, minimize, maximize, restore) on actual application windows.
-        """
-        app = self.resolve_app(app_name)
-        if not app:
-            msg = f"[FAILED] Application '{app_name}' not found."
-            return {"ok": False, "status": "FAILED", "message": msg, "output": msg}
-
-        display_name = app["name"]
-        print(f"[EXECUTING] {action.capitalize()}ing {display_name} window...")
-
-        running = self.get_running_processes_by_names(app["process_names"])
-        if not running:
-            msg = f"[FAILED] Cannot {action} {display_name}: application is not running."
-            return {"ok": False, "status": "FAILED", "message": msg, "output": msg}
-
-        pids = [p.pid for p in running]
-        hwnds = self.get_process_window_handles(pids)
-
-        if not hwnds:
-            # Fallback for background GUI processes: check PowerShell AppActivate
-            if action.lower() == "focus":
-                try:
-                    subprocess.run(
-                        ["powershell", "-Command", f"$ws = New-Object -ComObject WScript.Shell; $ws.AppActivate({pids[0]})"],
-                        timeout=5,
-                        capture_output=True
-                    )
-                    msg = f"[SUCCESS] {display_name} window focused."
-                    return {"ok": True, "status": "SUCCESS", "message": msg, "output": msg}
-                except Exception:
-                    pass
-            msg = f"[FAILED] No visible window found for {display_name}."
-            return {"ok": False, "status": "FAILED", "message": msg, "output": msg}
-
-        hwnd, title = hwnds[0]
-        act_lower = action.lower()
-
-        if act_lower in ["focus", "activate", "front"]:
-            user32.ShowWindow(hwnd, SW_RESTORE)
-            user32.SetForegroundWindow(hwnd)
-            msg = f"[SUCCESS] {display_name} window focused."
-        elif act_lower in ["minimize", "min"]:
-            user32.ShowWindow(hwnd, SW_MINIMIZE)
-            msg = f"[SUCCESS] {display_name} window minimized."
-        elif act_lower in ["maximize", "max"]:
-            user32.ShowWindow(hwnd, SW_MAXIMIZE)
-            msg = f"[SUCCESS] {display_name} window maximized."
-        elif act_lower in ["restore", "unminimize"]:
-            user32.ShowWindow(hwnd, SW_RESTORE)
-            msg = f"[SUCCESS] {display_name} window restored."
+        """Controls and verifies window state (focus, minimize, maximize, restore) via canonical app_registry."""
+        from core.app_registry import app_registry
+        act_lower = (action or "").strip().lower()
+        if act_lower in ("focus", "activate", "front", "switch"):
+            res = app_registry.focus_application(app_name)
+        elif act_lower in ("minimize", "min"):
+            res = app_registry.minimize_application(app_name)
+        elif act_lower in ("maximize", "max"):
+            res = app_registry.maximize_application(app_name)
+        elif act_lower in ("restore", "unminimize", "bring back"):
+            res = app_registry.restore_application(app_name, focus=True)
         else:
             msg = f"[FAILED] Unknown window action '{action}'."
             return {"ok": False, "status": "FAILED", "message": msg, "output": msg}
-
-        return {"ok": True, "status": "SUCCESS", "message": msg, "output": msg}
+        if res.get("ok"):
+            msg = f"[SUCCESS] {res.get('message') or (app_name + ' ' + act_lower + 'd.')}"
+            return {**res, "status": "SUCCESS", "message": msg, "output": msg}
+        msg = f"[FAILED] {res.get('error') or res.get('message') or ('Window action failed for ' + app_name)}"
+        return {**res, "status": "FAILED", "message": msg, "output": msg}
 
     def list_running_apps(self) -> Dict[str, Any]:
         """Lists active running user applications."""
@@ -889,17 +745,20 @@ class WindowsDesktopController:
         except Exception as exc:
             return None, None, f"Failed to parse '{expression}': {exc}"
 
-    def _find_app_hwnd_exact(self, app_id: str) -> Optional[int]:
-        """Finds a usable top-level window handle for a registered app."""
+    def _find_app_hwnd_exact(self, app_id: str, timeout_sec: float = 0.0) -> Optional[int]:
+        """Finds a usable top-level window handle (including UWP ApplicationFrameWindow) for a registered app."""
         from core.app_registry import app_registry
         app = app_registry.resolve_app(app_id)
         if not app:
             return None
-        procs = app_registry.get_running_processes(app.get("process_names") or [])
-        if not procs:
-            return None
-        hwnds = app_registry.get_window_handles([p.pid for p in procs])
-        return hwnds[0][0] if hwnds else None
+        deadline = time.monotonic() + max(0.0, timeout_sec)
+        while True:
+            hwnds = app_registry._get_window_handles_for_app(app)
+            if hwnds:
+                return hwnds[0][0]
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(0.25)
 
     def calculator_execute(self, expression: str, reuse_existing: bool = True) -> Dict[str, Any]:
         """Opens/reuses Windows Calculator, enters expression, verifies displayed result via UIA (fallback Ctrl+C)."""
@@ -913,9 +772,9 @@ class WindowsDesktopController:
         if not launch_res.get("ok"):
             return {"ok": False, "status": "FAILED", "error": launch_res.get("error", "Could not launch Calculator.")}
 
-        hwnd = launch_res.get("hwnd") or self._find_app_hwnd_exact("calculator")
+        hwnd = launch_res.get("hwnd") or self._find_app_hwnd_exact("calculator", timeout_sec=4.0)
         if not hwnd:
-            return {"ok": False, "status": "FAILED", "error": "Calculator launched but no usable window handle found."}
+            return {"ok": False, "status": "FAILED", "error_code": "WINDOW_HANDLE_UNAVAILABLE", "error": "Calculator launched but no usable window handle found within 4s."}
 
         if not self.focus_and_verify(hwnd):
             return {"ok": False, "status": "FAILED", "wrong_window_prevented": True, "error": "Could not verify Calculator foreground focus."}
@@ -1004,9 +863,9 @@ class WindowsDesktopController:
         if not launch_res.get("ok"):
             return {"ok": False, "status": "FAILED", "error": launch_res.get("error", "Could not launch Notepad.")}
 
-        hwnd = launch_res.get("hwnd") or self._find_app_hwnd_exact("notepad")
+        hwnd = launch_res.get("hwnd") or self._find_app_hwnd_exact("notepad", timeout_sec=4.0)
         if not hwnd:
-            return {"ok": False, "status": "FAILED", "error": "Notepad launched but no usable window handle found."}
+            return {"ok": False, "status": "FAILED", "error_code": "WINDOW_HANDLE_UNAVAILABLE", "error": "Notepad launched but no usable window handle found within 4s."}
 
         if not self.focus_and_verify(hwnd):
             return {"ok": False, "status": "FAILED", "wrong_window_prevented": True, "error": "Could not verify Notepad foreground focus."}

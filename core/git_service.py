@@ -51,7 +51,7 @@ def _get_github_token() -> Optional[str]:
 
 def _run_git(args: List[str], cwd: Optional[str] = None, timeout: float = 60.0) -> Dict[str, Any]:
     """Runs a git command safely in the specified or anchored working directory."""
-    target_cwd = cwd or ensure_project_cwd()
+    target_cwd = str(cwd) if cwd is not None else str(ensure_project_cwd())
     cmd = ["git", "-C", target_cwd] + args
     cf = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
     try:
@@ -69,7 +69,7 @@ def _run_git(args: List[str], cwd: Optional[str] = None, timeout: float = 60.0) 
 
 def git_status(repo_path: Optional[str] = None) -> Dict[str, Any]:
     """Inspects Git repository status, changed files, branch, and staged files."""
-    target_dir = repo_path or ensure_project_cwd()
+    target_dir = str(repo_path) if repo_path is not None else str(ensure_project_cwd())
     res = _run_git(["status", "--porcelain=v1", "-b"], cwd=target_dir)
     if not res["ok"]:
         return {"ok": False, "is_repo": False, "error": res["stderr"]}

@@ -770,55 +770,157 @@ class BrowserAdapter:
             "message": "Connected to browser, but could not confirm an authenticated Gmail inbox session."
         }
 
-    def search_web_in_browser(
-        self,
-        query: str,
-        browser: str = "microsoft edge",
-        images: bool = False,
-    ) -> Dict[str, Any]:
-        """Deterministically opens a verified browser (Edge/Chrome) to an encoded web or image search URL."""
-        import subprocess
-        import time as _time
-        from urllib.parse import quote_plus
+    # ------------------------------------------------------------------
+    # Universal Multi-Browser Discovery & Lifecycle Intelligence (v6.0)
+    # ------------------------------------------------------------------
+    _BROWSER_SPECS: Dict[str, Dict[str, Any]] = {
+        "chrome": {
+            "browser_id": "chrome",
+            "name": "Google Chrome",
+            "app_id": "google_chrome",
+            "aliases": ["chrome", "google chrome", "google_chrome", "googlechrome"],
+            "process_names": ["chrome.exe"],
+            "reg_key": "chrome.exe",
+            "search_web": "https://www.google.com/search?q={q}",
+            "search_images": "https://www.google.com/search?tbm=isch&q={q}",
+            "search_videos": "https://www.google.com/search?tbm=vid&q={q}",
+        },
+        "brave": {
+            "browser_id": "brave",
+            "name": "Brave",
+            "app_id": "brave",
+            "aliases": ["brave", "brave browser", "brave-browser"],
+            "process_names": ["brave.exe"],
+            "reg_key": "brave.exe",
+            "search_web": "https://search.brave.com/search?q={q}",
+            "search_images": "https://search.brave.com/images?q={q}",
+            "search_videos": "https://search.brave.com/videos?q={q}",
+        },
+        "edge": {
+            "browser_id": "edge",
+            "name": "Microsoft Edge",
+            "app_id": "microsoft_edge",
+            "aliases": ["edge", "msedge", "microsoft edge", "microsoft_edge"],
+            "process_names": ["msedge.exe"],
+            "reg_key": "msedge.exe",
+            "search_web": "https://www.bing.com/search?q={q}",
+            "search_images": "https://www.bing.com/images/search?q={q}",
+            "search_videos": "https://www.bing.com/videos/search?q={q}",
+        },
+        "firefox": {
+            "browser_id": "firefox",
+            "name": "Firefox",
+            "app_id": "firefox",
+            "aliases": ["firefox", "mozilla firefox", "ff"],
+            "process_names": ["firefox.exe"],
+            "reg_key": "firefox.exe",
+            "search_web": "https://duckduckgo.com/?q={q}",
+            "search_images": "https://duckduckgo.com/?q={q}&iax=images&ia=images",
+            "search_videos": "https://duckduckgo.com/?q={q}&iax=videos&ia=videos",
+        },
+    }
+
+    def _find_browser_exe_from_registry(self, reg_key: str) -> Optional[str]:
+        if os.name != "nt":
+            return None
+        try:
+            import winreg
+            for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                try:
+                    k = winreg.OpenKey(hive, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{reg_key}")
+                    val, _ = winreg.QueryValueEx(k, "")
+                    winreg.CloseKey(k)
+                    if val and isinstance(val, str):
+                        p = os.path.expandvars(val.strip().strip('"'))
+                        if os.path.isfile(p):
+                            return p
+                except OSError:
+                    continue
+        except Exception:
+            pass
+        return None
+
+    def discover_installed_browsers(self) -> Dict[str, Dict[str, Any]]:
+        """Discovers installed browsers via app_registry and Windows App Paths without guessing paths."""
+        from core.app_registry import app_registry
+        discovered: Dict[str, Dict[str, Any]] = {}
+        for bid, spec in self._BROWSER_SPECS.items():
+            app = app_registry.resolve_app(spec["name"])
+            exe = app.get("executable_path") if app else None
+            if not exe or not os.path.isfile(exe):
+                exe = self._find_browser_exe_from_registry(spec["reg_key"])
+            if not exe or not os.path.isfile(exe):
+                exe = shutil.which(spec["reg_key"])
+            if exe and os.path.isfile(exe):
+                discovered[bid] = {
+                    **spec,
+                    "executable_path": exe,
+                    "installed": True,
+                }
+        return discovered
+
+    def get_default_browser_id(self) -> Optional[str]:
+        """Resolves system default browser (or first installed preferred browser)."""
+        installed = self.discover_installed_browsers()
+        if not installed:
+            return None
+        if os.name == "nt":
+            try:
+                import winreg
+                k = winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER,
+                    r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
+                )
+                prog_id, _ = winreg.QueryValueEx(k, "ProgId")
+                winreg.CloseKey(k)
+                pid_l = (prog_id or "").lower()
+                for bid, key in (("chrome", "chrome"), ("brave", "brave"), ("edge", "msedge"), ("firefox", "firefox")):
+                    if key in pid_l and bid in installed:
+                        return bid
+            except Exception:
+                pass
+        for pref in ("chrome", "brave", "edge", "firefox"):
+            if pref in installed:
+                return pref
+        return next(iter(installed.keys()), None)
+
+    def resolve_browser(self, browser: Optional[str] = None) -> Dict[str, Any]:
+        """Resolves requested browser strictly. Never silently substitutes another browser."""
+        installed = self.discover_installed_browsers()
+        if not browser or browser.strip().lower() in ("", "browser", "the browser", "default", "current"):
+            bid = self.get_default_browser_id()
+            if bid and bid in installed:
+                return {"ok": True, **installed[bid]}
+            return {"ok": False, "error": "No supported browser is installed."}
+
+        req = browser.strip().lower()
+        target_bid = None
+        for bid, spec in self._BROWSER_SPECS.items():
+            if req == bid or req in spec["aliases"] or bid in req:
+                target_bid = bid
+                break
+        if not target_bid:
+            return {"ok": False, "error": f"Unsupported browser '{browser}'. Supported: {', '.join(installed.keys()) or 'none'}."}
+        if target_bid not in installed:
+            return {"ok": False, "installed": False, "error": f"Requested browser '{self._BROWSER_SPECS[target_bid]['name']}' is not installed. Installed browsers: {', '.join(v['name'] for v in installed.values()) or 'none'}."}
+        return {"ok": True, **installed[target_bid]}
+
+    def open_url_in_browser(self, url: str, browser: Optional[str] = None) -> Dict[str, Any]:
+        """Opens a validated http/https URL in the exact requested browser (never substitutes)."""
+        from urllib.parse import urlparse
         from core.app_registry import app_registry
 
-        q_clean = (query or "").strip()
-        if not q_clean:
-            return {"ok": False, "error": "Search query cannot be empty."}
-        encoded = quote_plus(q_clean)
-        b_lower = (browser or "microsoft edge").strip().lower()
-        is_edge = "edge" in b_lower or "msedge" in b_lower
+        parsed = urlparse((url or "").strip())
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return {"ok": False, "error": f"Only valid http/https URLs are permitted (got '{url}')."}
 
-        if is_edge:
-            url = (
-                f"https://www.bing.com/images/search?q={encoded}"
-                if images
-                else f"https://www.bing.com/search?q={encoded}"
-            )
-            app_name = "microsoft edge"
-            fallback_exes = [
-                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-            ]
-        else:
-            url = (
-                f"https://www.google.com/search?tbm=isch&q={encoded}"
-                if images
-                else f"https://www.google.com/search?q={encoded}"
-            )
-            app_name = "google chrome"
-            fallback_exes = [
-                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            ]
+        spec = self.resolve_browser(browser)
+        if not spec.get("ok"):
+            return spec
 
-        app = app_registry.resolve_app(app_name)
-        exe = app.get("executable_path") if app else None
-        if not exe or not os.path.isfile(exe):
-            exe = next((p for p in fallback_exes if os.path.isfile(p)), None)
-        if not exe:
-            return {"ok": False, "error": f"Verified browser executable not found for {app_name}."}
-
+        exe = spec["executable_path"]
+        b_name = spec["name"]
+        proc_names = spec["process_names"]
         try:
             subprocess.Popen(
                 [exe, url],
@@ -827,15 +929,13 @@ class BrowserAdapter:
                 shell=False,
             )
         except Exception as exc:
-            return {"ok": False, "error": f"Failed to launch {app_name}: {exc}"}
+            return {"ok": False, "error": f"Failed to launch {b_name}: {exc}"}
 
-        # Verify browser process & visible window
-        proc_names = (app.get("process_names") if app else None) or (["msedge.exe"] if is_edge else ["chrome.exe"])
         verified_pids: List[int] = []
-        window_title = ""
         hwnd = None
-        for _ in range(15):
-            _time.sleep(0.3)
+        window_title = ""
+        for _ in range(18):
+            time.sleep(0.25)
             procs = app_registry.get_running_processes(proc_names)
             if procs:
                 verified_pids = [p.pid for p in procs]
@@ -845,21 +945,142 @@ class BrowserAdapter:
                     app_registry._force_foreground(hwnd)
                     break
 
+        wt_low = (window_title or "").lower()
+        is_placeholder = (
+            not wt_low
+            or wt_low in (b_name.lower(), "new tab")
+            or wt_low.startswith("untitled")
+        )
+        nav_state = "PAGE_TITLE_OBSERVED" if not is_placeholder else ("NAVIGATION_INITIATED" if verified_pids else "FAILED")
         return {
             "ok": bool(verified_pids),
             "status": "VERIFIED" if verified_pids else "FAILED",
-            "app": "Microsoft Edge" if is_edge else "Google Chrome",
-            "search_query": q_clean,
-            "search_type": "images" if images else "web",
+            "browser_id": spec["browser_id"],
+            "app": b_name,
             "url": url,
+            "navigation_state": nav_state,
             "pids": verified_pids,
             "hwnd": hwnd,
             "window_title": window_title,
             "message": (
-                f"Opened {'Microsoft Edge' if is_edge else 'Google Chrome'} and searched {'images for ' if images else 'for '}{q_clean}."
+                f"Opened {url} in {b_name} ({nav_state}: '{window_title}')."
                 if verified_pids
-                else f"Browser launch could not be verified for {app_name}."
+                else f"Browser launch could not be verified for {b_name}."
             ),
+        }
+
+    def search_web_in_browser(
+        self,
+        query: str,
+        browser: Optional[str] = None,
+        images: bool = False,
+        videos: bool = False,
+    ) -> Dict[str, Any]:
+        """Deterministically opens the requested installed browser (Chrome/Brave/Edge/Firefox) to an encoded search URL."""
+        from urllib.parse import quote_plus
+
+        q_clean = (query or "").strip()
+        if not q_clean:
+            return {"ok": False, "error": "Search query cannot be empty."}
+        spec = self.resolve_browser(browser)
+        if not spec.get("ok"):
+            return spec
+
+        encoded = quote_plus(q_clean)
+        if images:
+            url = spec["search_images"].format(q=encoded)
+            stype = "images"
+        elif videos:
+            url = spec["search_videos"].format(q=encoded)
+            stype = "videos"
+        else:
+            url = spec["search_web"].format(q=encoded)
+            stype = "web"
+
+        res = self.open_url_in_browser(url, browser=spec["browser_id"])
+        res["search_query"] = q_clean
+        res["search_type"] = stype
+        if res.get("ok"):
+            res["message"] = f"Opened {spec['name']} and searched {stype + ' for ' if stype != 'web' else 'for '}{q_clean} ({res.get('navigation_state')})."
+        return res
+
+    def browser_tab_action(self, action: str, browser: Optional[str] = None) -> Dict[str, Any]:
+        """Performs verified window/tab control on the specified (or currently active) browser."""
+        from core.app_registry import app_registry
+        from core.desktop_controller import desktop_controller
+
+        act = (action or "").strip().lower().replace(" ", "_")
+        # Resolve current foreground browser when none specified
+        if not browser or browser.strip().lower() in ("current", "active", "current_browser"):
+            fg = app_registry.get_active_window()
+            fg_pname = (fg.get("process_name") or "").lower()
+            matched_bid = None
+            for bid, spec in self._BROWSER_SPECS.items():
+                if fg_pname in [p.lower() for p in spec["process_names"]]:
+                    matched_bid = bid
+                    break
+            browser = matched_bid or self.get_default_browser_id()
+
+        spec = self.resolve_browser(browser)
+        if not spec.get("ok"):
+            return spec
+        b_name = spec["name"]
+        app_id = spec["app_id"]
+
+        if act == "minimize":
+            return app_registry.minimize_application(app_id)
+        if act == "maximize":
+            return app_registry.maximize_application(app_id)
+        if act in ("restore", "bring_back", "unminimize"):
+            return app_registry.restore_application(app_id, focus=True)
+        if act == "focus":
+            return app_registry.focus_application(app_id)
+        if act in ("close", "close_window"):
+            return app_registry.close_application(app_id)
+
+        hwnds = app_registry.get_window_handles([p.pid for p in app_registry.get_running_processes(spec["process_names"])])
+        if not hwnds:
+            return {"ok": False, "status": "FAILED", "error": f"{b_name} has no open window."}
+        hwnd, before_title = hwnds[0]
+
+        VK_CONTROL = 0x11
+        VK_MENU = 0x12
+        VK_T = 0x54
+        VK_W = 0x57
+        VK_LEFT = 0x25
+        VK_RIGHT = 0x27
+        VK_F5 = 0x74
+
+        key_map = {
+            "new_tab": (VK_T, [VK_CONTROL]),
+            "close_tab": (VK_W, [VK_CONTROL]),
+            "back": (VK_LEFT, [VK_MENU]),
+            "go_back": (VK_LEFT, [VK_MENU]),
+            "forward": (VK_RIGHT, [VK_MENU]),
+            "go_forward": (VK_RIGHT, [VK_MENU]),
+            "refresh": (VK_F5, []),
+            "reload": (VK_F5, []),
+        }
+        if act not in key_map:
+            return {"ok": False, "status": "FAILED", "error": f"Unknown browser action '{action}'."}
+
+        vk, mods = key_map[act]
+        res = desktop_controller.send_vk_verified(hwnd, vk, mods=mods)
+        if not res.get("ok"):
+            return {"ok": False, "status": "FAILED", "app": b_name, **res}
+        time.sleep(0.35)
+        after_title = app_registry._get_window_title(hwnd)
+        return {
+            "ok": True,
+            "status": "VERIFIED",
+            "app": b_name,
+            "browser_id": spec["browser_id"],
+            "action": act,
+            "hwnd": hwnd,
+            "title_before": before_title,
+            "title_after": after_title,
+            "title_changed": before_title != after_title,
+            "message": f"Executed '{act}' in {b_name} (window title: '{after_title}').",
         }
 
 browser_adapter = BrowserAdapter()

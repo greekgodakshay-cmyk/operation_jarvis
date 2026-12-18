@@ -348,8 +348,17 @@ class CapabilityRegistry:
                     if k in sanitized_output and isinstance(sanitized_output[k], str):
                         sanitized_output[k] = injection_guard.wrap_untrusted_content(sanitized_output[k], source_identifier=f"{name}:{k}")
 
-            # Redact secrets in result
-            clean_output = redact_structure(sanitized_output)
+            # Redact secrets and normalize nested Path objects so JSON serialization never fails (D09)
+            def _normalize_json_safe(obj: Any) -> Any:
+                if isinstance(obj, Path):
+                    return str(obj)
+                if isinstance(obj, dict):
+                    return {str(k): _normalize_json_safe(v) for k, v in obj.items()}
+                if isinstance(obj, (list, tuple)):
+                    return [_normalize_json_safe(v) for v in obj]
+                return obj
+
+            clean_output = _normalize_json_safe(redact_structure(sanitized_output))
 
             res = ToolResult(
                 call_id=call_id,
@@ -472,6 +481,22 @@ class CapabilityRegistry:
             },
             permission_level=PermissionLevel.LEVEL_1_SAFE,
             handler=tool_git_status
+        ))
+
+        from registry.native_tools import tool_find_largest_files
+        self.register(Capability(
+            name="find_largest_files",
+            description="Read-only discovery of the largest files within authorized PathJail workspace roots (never uses Unix '/' on Windows).",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "scope": {"type": "string", "description": "Authorized directory path to scan (defaults to workspace roots)"},
+                    "limit": {"type": "integer", "description": "Number of largest files to return", "default": 10}
+                },
+                "required": []
+            },
+            permission_level=PermissionLevel.LEVEL_1_SAFE,
+            handler=tool_find_largest_files
         ))
 
         self.register(Capability(

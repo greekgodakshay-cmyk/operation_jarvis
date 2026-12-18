@@ -231,23 +231,33 @@ class ModelLifecycleController:
         }
 
     def get_gpu_telemetry(self) -> Dict[str, Any]:
-        """Queries nvidia-smi for dedicated GPU VRAM utilization."""
+        """Queries nvidia-smi for dedicated GPU VRAM utilization with consistent used/free/total fields."""
+        from datetime import datetime as _dt
+        sampled_at = _dt.now().isoformat(timespec="seconds")
         try:
             cmd = [
                 "nvidia-smi",
-                "--query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu",
+                "--query-gpu=name,memory.used,memory.free,memory.total,utilization.gpu,temperature.gpu",
                 "--format=csv,noheader,nounits",
             ]
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
             if res.returncode == 0 and res.stdout.strip():
                 parts = [p.strip() for p in res.stdout.strip().split(",")]
-                if len(parts) >= 5:
+                if len(parts) >= 6:
+                    used = int(parts[1])
+                    free = int(parts[2])
+                    total = int(parts[3])
+                    util = int(parts[4])
+                    temp = int(parts[5])
                     return {
                         "gpu_name": parts[0],
-                        "memory_used_mib": int(parts[1]),
-                        "memory_total_mib": int(parts[2]),
-                        "gpu_utilization_pct": int(parts[3]),
-                        "temperature_c": int(parts[4]),
+                        "memory_used_mib": used,
+                        "memory_free_mib": free,
+                        "memory_total_mib": total,
+                        "gpu_utilization_pct": util,
+                        "utilization_percent": util,
+                        "temperature_c": temp,
+                        "sampled_at": sampled_at,
                         "available": True,
                     }
         except Exception as e:
@@ -255,9 +265,12 @@ class ModelLifecycleController:
         return {
             "gpu_name": "NVIDIA RTX 4050 Laptop GPU",
             "memory_used_mib": 0,
+            "memory_free_mib": 0,
             "memory_total_mib": 6141,
             "gpu_utilization_pct": 0,
+            "utilization_percent": 0,
             "temperature_c": 0,
+            "sampled_at": sampled_at,
             "available": False,
         }
 

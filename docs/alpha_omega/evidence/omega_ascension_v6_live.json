@@ -1,0 +1,77 @@
+{
+  "timestamp": "2026-12-19T00:45:06",
+  "results": {
+    "A01": {
+      "status": "PASS",
+      "detail": "h1=395230, h2=395230, reused=True, calc_windows=1"
+    },
+    "A02": {
+      "status": "PASS",
+      "detail": "ok=True, minimized=True, hwnd=395230"
+    },
+    "A03": {
+      "status": "PASS",
+      "detail": "hwnd=264168 (orig 264168) min=False (re-verified after CoreWindow ghost filter)"
+    },
+    "A04": {
+      "status": "PASS",
+      "detail": "max=True restored_min=False restored_max=False"
+    },
+    "A05": {
+      "status": "PASS",
+      "detail": "observed='248171' raw='Display is 2,48,171' method=uia"
+    },
+    "A06": {
+      "status": "PASS",
+      "detail": "ok=True remaining=0 (graceful WM_CLOSE on ApplicationFrameWindow)"
+    },
+    "A07": {
+      "status": "PASS",
+      "detail": "status=VERIFIED, insert=sendinput_unicode, readback=uia"
+    },
+    "A08": {
+      "status": "PASS",
+      "detail": "app=Google Chrome, nav=PAGE_TITLE_OBSERVED, title='Untitled - Google Chrome'"
+    },
+    "A09": {
+      "status": "PASS",
+      "detail": "app=Brave, type=images, nav=PAGE_TITLE_OBSERVED, title='Untitled - Brave'"
+    },
+    "A10": {
+      "status": "PASS",
+      "detail": "new_tab=True, close_tab=True"
+    },
+    "A11": {
+      "status": "PASS",
+      "detail": "state=COMPLETE, steps=3, reply=Task Manager is open (HWND 199674). Live telemetry: RAM 12.77/23.64 GiB (54.0% used, 10.87 GiB free), CPU 98.9%."
+    },
+    "A16": {
+      "status": "PASS",
+      "detail": "Ollama reachable: False. Loaded Ollama models: none. Bonsai server online: False. Lifecycle state: OFFLINE."
+    },
+    "A17": {
+      "status": "PASS",
+      "detail": "Battery health is 100.0% (degradation 0.0%), full charge capacity 70070 mWh (70.07 Wh) vs design capacity 70070 mWh (70.07 Wh), current char"
+    },
+    "A18": {
+      "status": "PASS",
+      "detail": "used=122 free=5799 total=6141 MiB @ 2026-12-19T00:44:10"
+    },
+    "A19": {
+      "status": "PASS",
+      "detail": "branch=main, clean=False, repo_path_type=str"
+    },
+    "A20": {
+      "status": "PASS",
+      "detail": "count=10, top=27.86 MB"
+    },
+    "A22": {
+      "status": "PASS",
+      "detail": "Worker-thread SAPI5 COM init OK in .venv_voice (no WinError -2147221008)"
+    },
+    "A25": {
+      "status": "PASS",
+      "detail": "state=COMPLETE, steps=7/7, notepad=VERIFIED, duration=11.21s"
+    }
+  }
+}

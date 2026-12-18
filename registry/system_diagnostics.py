@@ -122,7 +122,15 @@ def tool_windows_diagnostics(
         fc = result["full_charge_capacity_mwh"]
         if dc and fc and dc > 0:
             result["health_percent"] = round((fc / dc) * 100.0, 2)
+            result["degradation_percent"] = round(max(0.0, 100.0 - result["health_percent"]), 2)
+            result["design_capacity_wh"] = round(dc / 1000.0, 2)
+            result["full_charge_capacity_wh"] = round(fc / 1000.0, 2)
+            result["capacity_summary"] = f"Design {dc} mWh ({result['design_capacity_wh']} Wh), Full charge {fc} mWh ({result['full_charge_capacity_wh']} Wh), Health {result['health_percent']}%"
             result["battery_present"] = True
+        elif dc:
+            result["design_capacity_wh"] = round(dc / 1000.0, 2)
+        elif fc:
+            result["full_charge_capacity_wh"] = round(fc / 1000.0, 2)
 
         if not result["battery_present"] and dc is None and fc is None:
             result["ok"] = False
@@ -160,12 +168,24 @@ def tool_windows_diagnostics(
             gt = ModelLifecycleController().get_gpu_telemetry()
             if gt and gt.get("available"):
                 gpu_info = gt.get("gpu_name") or "NVIDIA GPU"
+                used_mib = gt.get("memory_used_mib")
+                total_mib = gt.get("memory_total_mib")
+                free_mib = gt.get("memory_free_mib")
+                if free_mib is None and used_mib is not None and total_mib is not None:
+                    free_mib = max(0, int(total_mib) - int(used_mib))
+                util_pct = gt.get("utilization_percent")
+                if util_pct is None:
+                    util_pct = gt.get("gpu_utilization_pct")
                 vram_info = {
-                    "used_mb": gt.get("memory_used_mib"),
-                    "free_mb": gt.get("memory_free_mib"),
-                    "total_mb": gt.get("memory_total_mib"),
-                    "utilization_percent": gt.get("utilization_percent"),
+                    "used_mib": used_mib,
+                    "free_mib": free_mib,
+                    "total_mib": total_mib,
+                    "used_mb": used_mib,
+                    "free_mb": free_mib,
+                    "total_mb": total_mib,
+                    "utilization_percent": util_pct,
                     "temperature_c": gt.get("temperature_c"),
+                    "sampled_at": gt.get("sampled_at"),
                     "status": "operational",
                 }
         except Exception as exc:
@@ -186,6 +206,7 @@ def tool_windows_diagnostics(
             "cpu_percent": psutil.cpu_percent(interval=0.1),
             "ram_total_gb": round(vm.total / (1024**3), 2),
             "ram_used_gb": round(vm.used / (1024**3), 2),
+            "ram_available_gb": round(vm.available / (1024**3), 2),
             "ram_percent": vm.percent,
             "disk_c_total_gb": round(disk.total / (1024**3), 2),
             "disk_c_free_gb": round(disk.free / (1024**3), 2),
@@ -193,6 +214,63 @@ def tool_windows_diagnostics(
             "battery_plugged_in": bool(bat.power_plugged) if bat else None,
             "gpu": gpu_info,
             "vram": vram_info
+        }
+
+    elif dtype in ("active_models", "models", "runtime", "loaded_models", "ai_models"):
+        import urllib.request
+        from datetime import datetime as _dt
+        sampled_at = _dt.now().isoformat(timespec="seconds")
+        ollama_reachable = False
+        ollama_loaded: List[Dict[str, Any]] = []
+        ollama_available: List[str] = []
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:11434/api/ps", timeout=1.5) as resp:
+                if resp.status == 200:
+                    ollama_reachable = True
+                    data = json.loads(resp.read().decode("utf-8"))
+                    for m in data.get("models") or []:
+                        ollama_loaded.append({
+                            "name": m.get("name") or m.get("model"),
+                            "size_mib": round(float(m.get("size", 0)) / (1024**2), 1),
+                            "size_vram_mib": round(float(m.get("size_vram", 0)) / (1024**2), 1),
+                            "expires_at": m.get("expires_at"),
+                            "context_length": m.get("context_length"),
+                        })
+        except Exception:
+            pass
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=1.5) as resp:
+                if resp.status == 200:
+                    ollama_reachable = True
+                    data = json.loads(resp.read().decode("utf-8"))
+                    ollama_available = [m.get("name") for m in (data.get("models") or []) if m.get("name")]
+        except Exception:
+            pass
+
+        bonsai_online = False
+        bonsai_status: Dict[str, Any] = {"running": False, "healthy": False, "status": "offline"}
+        lifecycle_state = "unknown"
+        try:
+            from core.model_lifecycle import ModelLifecycleController
+            ctrl = ModelLifecycleController()
+            bonsai_status = ctrl.check_bonsai_status()
+            bonsai_online = bool(bonsai_status.get("running") and bonsai_status.get("healthy"))
+            lifecycle_state = ctrl._state.value
+        except Exception:
+            pass
+
+        return {
+            "ok": True,
+            "diagnostic_type": "active_models",
+            "sampled_at": sampled_at,
+            "ollama_reachable": ollama_reachable,
+            "ollama_loaded_models": ollama_loaded,
+            "ollama_installed_models": ollama_available,
+            "bonsai_online": bonsai_online,
+            "bonsai_status": bonsai_status,
+            "lifecycle_state": lifecycle_state,
+            "primary_provider": "local_ollama_qwen",
+            "cloud_llm_fallback": False,
         }
 
     elif dtype in ("network_ports", "ports", "netstat", "sockets"):
@@ -316,5 +394,5 @@ def tool_windows_diagnostics(
     else:
         return {
             "ok": False,
-            "error": f"Unknown diagnostic_type '{diagnostic_type}'. Supported: 'system_info', 'battery', 'storage', 'event_logs', 'network_ports', 'services'."
+            "error": f"Unknown diagnostic_type '{diagnostic_type}'. Supported: 'system_info', 'active_models', 'battery', 'storage', 'event_logs', 'network_ports', 'services'."
         }

@@ -31,12 +31,17 @@ ALIASES_FILE = DATA_DIR / "app_aliases.json"
 CACHE_FILE = DATA_DIR / "app_registry_cache.json"
 
 user32 = ctypes.windll.user32 if sys.platform == "win32" else None
+SW_SHOWMINIMIZED = 2
+SW_MAXIMIZE = 3
+SW_MINIMIZE = 6
 SW_RESTORE = 9
 WM_CLOSE = 0x0010
 
 # Core built-in Windows utilities & common alias mappings (verified against system discovery)
 DEFAULT_ALIASES: Dict[str, List[str]] = {
     "google chrome": ["chrome", "google chrome", "web browser", "browser"],
+    "brave": ["brave", "brave browser", "brave-browser"],
+    "firefox": ["firefox", "mozilla firefox", "ff"],
     "davinci resolve": ["davinci resolve", "davinci", "resolve"],
     "visual studio code": ["vscode", "vs code", "visual studio code", "code"],
     "file explorer": ["file explorer", "explorer", "files", "windows explorer"],
@@ -182,6 +187,10 @@ class WindowsAppRegistry:
                                 display = "Google Chrome"
                             elif stem.lower() == "msedge":
                                 display = "Microsoft Edge"
+                            elif stem.lower() == "brave":
+                                display = "Brave"
+                            elif stem.lower() == "firefox":
+                                display = "Firefox"
                             elif stem.lower() == "resolve":
                                 display = "DaVinci Resolve"
                             discovered.append({
@@ -436,28 +445,217 @@ class WindowsAppRegistry:
                 continue
         return found
 
-    def get_window_handles(self, pids: List[int]) -> List[Tuple[int, str]]:
-        if not user32 or not pids:
+    def _get_window_title(self, hwnd: int) -> str:
+        if not user32 or not hwnd:
+            return ""
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return ""
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        return buf.value.strip()
+
+    def _get_window_class(self, hwnd: int) -> str:
+        if not user32 or not hwnd:
+            return ""
+        buf = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, buf, 256)
+        return buf.value.strip()
+
+    def _get_window_pid(self, hwnd: int) -> int:
+        if not user32 or not hwnd:
+            return 0
+        lp_pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(lp_pid))
+        return int(lp_pid.value)
+
+    def _find_uwp_child_pids(self, frame_hwnd: int) -> List[int]:
+        """Finds owning process ID(s) of child CoreWindow(s) inside an ApplicationFrameWindow."""
+        if not user32 or not frame_hwnd:
             return []
+        child_pids: List[int] = []
+        frame_pid = self._get_window_pid(frame_hwnd)
+
+        def child_cb(chwnd, _extra):
+            cpid = self._get_window_pid(chwnd)
+            if cpid and cpid != frame_pid:
+                ccls = self._get_window_class(chwnd)
+                if ccls in ("Windows.UI.Core.CoreWindow", "Windows.UI.Composition.DesktopWindowContentBridge") or cpid not in child_pids:
+                    if cpid not in child_pids:
+                        child_pids.append(cpid)
+            return True
+
+        wndenum = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        user32.EnumChildWindows(frame_hwnd, wndenum(child_cb), 0)
+        return child_pids
+
+    def _get_window_handles_for_app(self, app: Dict[str, Any], pids: Optional[List[int]] = None) -> List[Tuple[int, str]]:
+        """
+        Finds top-level visible windows belonging to a registered app, properly handling
+        BOTH Win32 apps and UWP apps hosted inside ApplicationFrameHost.exe (Calculator, Settings, etc.).
+        """
+        if not user32:
+            return []
+        proc_names = [n.lower() for n in (app.get("process_names") or [])]
+        if pids is None:
+            procs = self.get_running_processes(proc_names) if proc_names else []
+            pids = [p.pid for p in procs]
         pid_set = set(pids)
+        app_id = (app.get("app_id") or "").lower()
+        app_name_lower = (app.get("name") or "").lower()
+
         hwnds: List[Tuple[int, str]] = []
+        seen: set = set()
+        ignored_titles = ("Default IME", "MSCTFIME UI", "CiceroUIWndFrame", "Program Manager")
 
         def callback(hwnd, _extra):
-            lp_pid = wintypes.DWORD()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(lp_pid))
-            if lp_pid.value in pid_set and user32.IsWindowVisible(hwnd):
-                length = user32.GetWindowTextLengthW(hwnd)
-                if length > 0:
-                    buf = ctypes.create_unicode_buffer(length + 1)
-                    user32.GetWindowTextW(hwnd, buf, length + 1)
-                    title = buf.value.strip()
-                    if title and title not in ("Default IME", "MSCTFIME UI", "CiceroUIWndFrame"):
-                        hwnds.append((hwnd, title))
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            title = self._get_window_title(hwnd)
+            if not title or title in ignored_titles:
+                return True
+            wcls = self._get_window_class(hwnd)
+            if wcls == "Windows.UI.Core.CoreWindow":
+                # Detached UWP CoreWindow ghost exposed while ApplicationFrameWindow is minimized — never treat as the top-level frame!
+                return True
+            wpid = self._get_window_pid(hwnd)
+
+            matched = False
+            if pid_set and wpid in pid_set:
+                matched = True
+            elif wcls == "ApplicationFrameWindow":
+                # UWP hosted window: inspect child CoreWindow PIDs
+                child_pids = self._find_uwp_child_pids(hwnd)
+                if pid_set and any(cp in pid_set for cp in child_pids):
+                    matched = True
+                elif app_id == "calculator" and title.lower() in ("calculator", "scientific calculator"):
+                    matched = True
+                elif app_id == "windows_settings" and title.lower() == "settings":
+                    matched = True
+                elif app_name_lower and title.lower() == app_name_lower:
+                    matched = True
+
+            if matched and hwnd not in seen:
+                seen.add(hwnd)
+                hwnds.append((int(hwnd), title))
             return True
 
         wndenum = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         user32.EnumWindows(wndenum(callback), 0)
         return hwnds
+
+    def get_window_handles(self, pids: List[int]) -> List[Tuple[int, str]]:
+        """Enumerates visible top-level windows owned by pids, including UWP ApplicationFrameWindow hosts."""
+        if not user32 or not pids:
+            return []
+        pid_set = set(pids)
+        hwnds: List[Tuple[int, str]] = []
+        seen: set = set()
+        ignored_titles = ("Default IME", "MSCTFIME UI", "CiceroUIWndFrame", "Program Manager")
+
+        def callback(hwnd, _extra):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            title = self._get_window_title(hwnd)
+            if not title or title in ignored_titles:
+                return True
+            wcls = self._get_window_class(hwnd)
+            if wcls == "Windows.UI.Core.CoreWindow":
+                return True
+            wpid = self._get_window_pid(hwnd)
+            matched = wpid in pid_set
+            if not matched and wcls == "ApplicationFrameWindow":
+                child_pids = self._find_uwp_child_pids(hwnd)
+                if any(cp in pid_set for cp in child_pids):
+                    matched = True
+            if matched and hwnd not in seen:
+                seen.add(hwnd)
+                hwnds.append((int(hwnd), title))
+            return True
+
+        wndenum = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        user32.EnumWindows(wndenum(callback), 0)
+        return hwnds
+
+    def get_window_state(self, hwnd: int) -> Dict[str, Any]:
+        """Returns verified Win32 state flags for a specific window handle."""
+        if not user32 or not hwnd:
+            return {"exists": False, "visible": False, "minimized": False, "maximized": False, "foreground": False}
+        exists = bool(user32.IsWindow(hwnd))
+        if not exists:
+            return {"exists": False, "visible": False, "minimized": False, "maximized": False, "foreground": False}
+        return {
+            "exists": True,
+            "hwnd": int(hwnd),
+            "title": self._get_window_title(hwnd),
+            "class_name": self._get_window_class(hwnd),
+            "pid": self._get_window_pid(hwnd),
+            "visible": bool(user32.IsWindowVisible(hwnd)),
+            "minimized": bool(user32.IsIconic(hwnd)),
+            "maximized": bool(user32.IsZoomed(hwnd)),
+            "foreground": int(user32.GetForegroundWindow()) == int(hwnd),
+        }
+
+    def list_windows(self, app_query: Optional[str] = None, limit: int = 40) -> List[Dict[str, Any]]:
+        """Lists visible desktop windows with verified identity, state, and UWP host metadata."""
+        if not user32:
+            return []
+        target_app = self.resolve_app(app_query) if app_query else None
+        if target_app:
+            pairs = self._get_window_handles_for_app(target_app)
+            out: List[Dict[str, Any]] = []
+            for hwnd, title in pairs[:limit]:
+                st = self.get_window_state(hwnd)
+                child_pids = self._find_uwp_child_pids(hwnd) if st.get("class_name") == "ApplicationFrameWindow" else []
+                out.append({
+                    **st,
+                    "app_id": target_app["app_id"],
+                    "app_name": target_app["name"],
+                    "is_uwp": st.get("class_name") == "ApplicationFrameWindow",
+                    "host_pid": st.get("pid") if child_pids else None,
+                    "content_pids": child_pids,
+                })
+            return out
+
+        fg = int(user32.GetForegroundWindow())
+        ignored = ("Default IME", "MSCTFIME UI", "CiceroUIWndFrame", "Program Manager", "Windows Input Experience")
+        windows: List[Dict[str, Any]] = []
+
+        def callback(hwnd, _extra):
+            if len(windows) >= limit or not user32.IsWindowVisible(hwnd):
+                return True
+            title = self._get_window_title(hwnd)
+            if not title or title in ignored:
+                return True
+            wpid = self._get_window_pid(hwnd)
+            wcls = self._get_window_class(hwnd)
+            if wcls == "Windows.UI.Core.CoreWindow":
+                return True
+            is_uwp = (wcls == "ApplicationFrameWindow")
+            child_pids = self._find_uwp_child_pids(hwnd) if is_uwp else []
+            eff_pid = child_pids[0] if child_pids else wpid
+            pname = ""
+            try:
+                pname = psutil.Process(eff_pid).name()
+            except Exception:
+                pass
+            windows.append({
+                "hwnd": int(hwnd),
+                "title": title,
+                "class_name": wcls,
+                "pid": eff_pid,
+                "host_pid": wpid if is_uwp else None,
+                "process_name": pname,
+                "is_uwp": is_uwp,
+                "minimized": bool(user32.IsIconic(hwnd)),
+                "maximized": bool(user32.IsZoomed(hwnd)),
+                "foreground": int(hwnd) == fg,
+            })
+            return True
+
+        wndenum = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        user32.EnumWindows(wndenum(callback), 0)
+        return windows
 
     def get_active_window(self) -> Dict[str, Any]:
         """Returns the currently focused Windows foreground application and title."""
@@ -491,8 +689,14 @@ class WindowsAppRegistry:
             "executable_path": exe_path,
         }
 
-    def open_application(self, app_query: str, reuse_existing: bool = True, focus: bool = True) -> Dict[str, Any]:
-        """Launches a verified registered Windows application and confirms startup (with exe->uwp fallback)."""
+    def open_application(
+        self,
+        app_query: str,
+        reuse_existing: bool = True,
+        focus: bool = True,
+        new_instance: bool = False,
+    ) -> Dict[str, Any]:
+        """Launches or reuses a verified registered Windows application and confirms usable window state."""
         app = self.resolve_app(app_query)
         if not app:
             return {
@@ -505,29 +709,42 @@ class WindowsAppRegistry:
         name = app["name"]
         proc_names = app.get("process_names") or []
         running_before = self.get_running_processes(proc_names) if proc_names else []
+        pids_before = [p.pid for p in running_before]
 
-        # Reuse existing visible instance when requested
-        reuse_ids = ("google_chrome", "microsoft_edge", "visual_studio_code", "davinci_resolve", "notepad", "calculator", "opensky")
-        if reuse_existing and running_before and app["app_id"] in reuse_ids:
-            pids = [p.pid for p in running_before]
-            hwnds = self.get_window_handles(pids)
+        # Default behavior: reuse ANY matching usable existing window (including UWP ApplicationFrameWindow)
+        # unless the operator explicitly asked for a new instance.
+        if reuse_existing and not new_instance:
+            hwnds = self._get_window_handles_for_app(app, pids=pids_before)
             if hwnds:
+                hwnd, title = hwnds[0]
+                was_minimized = bool(user32.IsIconic(hwnd)) if user32 else False
                 focused = False
                 if focus and user32:
-                    focused = self._force_foreground(hwnds[0][0])
+                    focused = self._force_foreground(hwnd)
+                st = self.get_window_state(hwnd)
                 self._last_opened_app_id = app["app_id"]
-                self._last_opened_pids = pids
+                self._last_opened_pids = pids_before
                 return {
                     "ok": True,
                     "status": "VERIFIED",
                     "already_running": True,
+                    "reused": True,
+                    "was_minimized": was_minimized,
+                    "restored": was_minimized and not st.get("minimized", True),
                     "app": name,
                     "app_id": app["app_id"],
-                    "pids": pids,
-                    "hwnd": hwnds[0][0],
-                    "window_title": hwnds[0][1],
+                    "aumid": app.get("app_user_model_id"),
+                    "pids": pids_before,
+                    "hwnd": hwnd,
+                    "window_title": title,
+                    "window_available": True,
                     "foreground": focused,
-                    "message": f"{name} is already running and has been brought to focus.",
+                    "window_state": st,
+                    "message": (
+                        f"Restored and focused existing {name} window."
+                        if was_minimized
+                        else f"{name} is already running and its existing window has been focused."
+                    ),
                 }
 
         method = app.get("launch_method", "exe")
@@ -535,8 +752,8 @@ class WindowsAppRegistry:
         aumid = app.get("app_user_model_id")
         proto = app.get("protocol_uri")
 
-        # Prefer UWP activation for packaged Notepad even if a stale cache entry had launch_method='exe'
-        if app["app_id"] == "notepad" and aumid and "!" in aumid:
+        # Prefer UWP activation for packaged Notepad & Calculator even if a stale cache entry had launch_method='exe'
+        if app["app_id"] in ("notepad", "calculator") and aumid and "!" in aumid:
             method = "uwp"
 
         def _try_launch(selected_method: str) -> Tuple[bool, Optional[int], str]:
@@ -579,26 +796,25 @@ class WindowsAppRegistry:
                 last_err = err
                 continue
 
-            # Verify process and/or visible window started
+            # Bounded window discovery (up to 6.0s) so we never launch duplicates while waiting for a UWP handle
             verified_pids: List[int] = []
             verified_hwnd: Optional[int] = None
             window_title = ""
-            for _ in range(18):  # up to 5.4s
+            for _ in range(20):  # up to 6.0s
                 time.sleep(0.3)
                 if proc_names:
                     procs = self.get_running_processes(proc_names)
                     if procs:
                         verified_pids = [p.pid for p in procs]
-                        hwnds = self.get_window_handles(verified_pids)
-                        if hwnds:
-                            verified_hwnd = hwnds[0][0]
-                            window_title = hwnds[0][1]
-                            break
-                elif launched_pid and psutil.pid_exists(launched_pid):
-                    verified_pids = [launched_pid]
+                hwnds = self._get_window_handles_for_app(app, pids=verified_pids or ([launched_pid] if launched_pid else None))
+                if hwnds:
+                    verified_hwnd = hwnds[0][0]
+                    window_title = hwnds[0][1]
                     break
+                if not proc_names and launched_pid and psutil.pid_exists(launched_pid):
+                    verified_pids = [launched_pid]
 
-            if verified_pids or attempt_method == "protocol":
+            if verified_hwnd or verified_pids or attempt_method == "protocol":
                 focused = False
                 if focus and verified_hwnd and user32:
                     focused = self._force_foreground(verified_hwnd)
@@ -607,8 +823,11 @@ class WindowsAppRegistry:
                 return {
                     "ok": True,
                     "status": "VERIFIED",
+                    "already_running": False,
+                    "reused": False,
                     "app": name,
                     "app_id": app["app_id"],
+                    "aumid": aumid,
                     "launch_method": attempt_method,
                     "executable_path": exe,
                     "pids": verified_pids,
@@ -616,9 +835,10 @@ class WindowsAppRegistry:
                     "window_title": window_title,
                     "window_available": verified_hwnd is not None,
                     "foreground": focused,
+                    "window_state": self.get_window_state(verified_hwnd) if verified_hwnd else {},
                     "message": f"{name} launched and verified running.",
                 }
-            last_err = f"{name} was initiated via {attempt_method} but running window could not be verified within 5.4s."
+            last_err = f"{name} was initiated via {attempt_method} but running window could not be verified within 6.0s."
 
         return {
             "ok": False,
@@ -665,7 +885,7 @@ class WindowsAppRegistry:
             return {"ok": False, "installed": False, "discoverable": False, "launchable": False, "running": False, "window_available": False, "foreground": False, "interaction_supported": False}
         procs = self.get_running_processes(app.get("process_names") or [])
         pids = [p.pid for p in procs]
-        hwnds = self.get_window_handles(pids) if pids else []
+        hwnds = self._get_window_handles_for_app(app, pids=pids)
         fg = user32.GetForegroundWindow() if user32 else 0
         is_fg = any(h == fg for h, _ in hwnds)
         launchable = bool(
@@ -680,12 +900,14 @@ class WindowsAppRegistry:
             "installed": True,
             "discoverable": True,
             "launchable": launchable,
-            "running": bool(procs),
+            "running": bool(procs or hwnds),
             "window_available": bool(hwnds),
+            "window_count": len(hwnds),
             "hwnd": hwnds[0][0] if hwnds else None,
             "window_title": hwnds[0][1] if hwnds else "",
             "foreground": is_fg,
-            "interaction_supported": app["app_id"] in ("notepad", "calculator", "microsoft_edge", "google_chrome"),
+            "window_state": self.get_window_state(hwnds[0][0]) if hwnds else {},
+            "interaction_supported": app["app_id"] in ("notepad", "calculator", "microsoft_edge", "google_chrome", "brave", "firefox"),
         }
 
     def close_last_opened(self) -> Dict[str, Any]:
@@ -694,59 +916,224 @@ class WindowsAppRegistry:
             return {"ok": False, "status": "FAILED", "error": "No recently opened application is tracked in this session."}
         return self.close_application(self._last_opened_app_id)
 
-    def close_application(self, app_query: str) -> Dict[str, Any]:
-        """Gracefully closes a registered application; never terminates unrelated processes."""
+    def close_application(self, app_query: str, hwnd: Optional[int] = None, allow_force: bool = False) -> Dict[str, Any]:
+        """Gracefully closes a registered application window via WM_CLOSE; verifies window closure without discarding unsaved data."""
         app = self.resolve_app(app_query)
         if not app:
             return {"ok": False, "status": "NOT_REGISTERED", "error": f"Application '{app_query}' is not registered."}
         proc_names = app.get("process_names") or []
-        if not proc_names:
-            return {"ok": False, "status": "FAILED", "error": f"No process identifier recorded for {app['name']}."}
+        procs = self.get_running_processes(proc_names) if proc_names else []
+        pids = [p.pid for p in procs]
+        hwnds = self._get_window_handles_for_app(app, pids=pids)
 
-        procs = self.get_running_processes(proc_names)
-        if not procs:
+        if hwnd is not None:
+            target_hwnds = [(int(hwnd), self._get_window_title(int(hwnd)))]
+        else:
+            target_hwnds = hwnds
+
+        if not target_hwnds and not procs:
             return {"ok": True, "status": "VERIFIED", "app": app["name"], "message": f"{app['name']} is not running."}
 
-        pids = [p.pid for p in procs]
-        if user32:
-            for hwnd, _ in self.get_window_handles(pids):
+        if not target_hwnds and procs and allow_force:
+            for p in procs:
                 try:
-                    user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+                    p.terminate()
                 except Exception:
                     pass
-        time.sleep(0.8)
-        remaining = self.get_running_processes(proc_names)
-        for p in remaining:
-            try:
-                p.terminate()
-            except Exception:
-                pass
-        time.sleep(0.8)
-        still_running = self.get_running_processes(proc_names)
-        if not still_running:
-            return {"ok": True, "status": "VERIFIED", "app": app["name"], "message": f"{app['name']} closed cleanly."}
-        return {"ok": False, "status": "FAILED", "app": app["name"], "error": f"{app['name']} still has {len(still_running)} process(es) running."}
+            time.sleep(0.6)
+            still = self.get_running_processes(proc_names)
+            return {
+                "ok": not still,
+                "status": "VERIFIED" if not still else "FAILED",
+                "app": app["name"],
+                "message": f"{app['name']} closed cleanly." if not still else f"{app['name']} still has {len(still)} process(es) running.",
+            }
 
-    def focus_application(self, app_query: str) -> Dict[str, Any]:
+        if not target_hwnds:
+            return {"ok": False, "status": "FAILED", "app": app["name"], "error": f"No visible window found to close for {app['name']}."}
+
+        # Close ONLY the intended window first (never nuke all user instances unexpectedly)
+        target_hwnd, target_title = target_hwnds[0]
+        if user32:
+            try:
+                user32.PostMessageW(target_hwnd, WM_CLOSE, 0, 0)
+            except Exception as exc:
+                return {"ok": False, "status": "FAILED", "app": app["name"], "error": f"WM_CLOSE failed: {exc}"}
+
+        # Wait up to 2.5s for graceful close (do not kill unsaved confirmation dialogs!)
+        closed = False
+        for _ in range(10):
+            time.sleep(0.25)
+            if not user32.IsWindow(target_hwnd) or not user32.IsWindowVisible(target_hwnd):
+                closed = True
+                break
+
+        if not closed and allow_force:
+            for p in procs:
+                try:
+                    p.terminate()
+                except Exception:
+                    pass
+            time.sleep(0.6)
+            closed = not user32.IsWindow(target_hwnd) or not user32.IsWindowVisible(target_hwnd)
+
+        if closed:
+            return {
+                "ok": True,
+                "status": "VERIFIED",
+                "app": app["name"],
+                "app_id": app["app_id"],
+                "closed_hwnd": target_hwnd,
+                "closed_title": target_title,
+                "window_closed": True,
+                "message": f"{app['name']} closed gracefully.",
+            }
+        return {
+            "ok": False,
+            "status": "PARTIAL",
+            "app": app["name"],
+            "app_id": app["app_id"],
+            "hwnd": target_hwnd,
+            "window_closed": False,
+            "message": f"Sent close request to {app['name']} ({target_title}); window is still open (it may have an unsaved document or confirmation prompt).",
+        }
+
+    def close_active_window(self) -> Dict[str, Any]:
+        """Gracefully sends WM_CLOSE to the currently active foreground window."""
+        if not user32:
+            return {"ok": False, "status": "FAILED", "error": "Win32 user32 unavailable."}
+        hwnd = int(user32.GetForegroundWindow())
+        if not hwnd:
+            return {"ok": False, "status": "FAILED", "error": "No active foreground window."}
+        title = self._get_window_title(hwnd)
+        user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+        for _ in range(8):
+            time.sleep(0.25)
+            if not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd):
+                return {"ok": True, "status": "VERIFIED", "hwnd": hwnd, "title": title, "message": f"Closed active window '{title}'."}
+        return {"ok": False, "status": "PARTIAL", "hwnd": hwnd, "title": title, "message": f"Sent close request to '{title}', still open."}
+
+    def minimize_application(self, app_query: str, hwnd: Optional[int] = None) -> Dict[str, Any]:
+        """Minimizes a registered app window and verifies IsIconic() == True."""
         app = self.resolve_app(app_query)
         if not app:
             return {"ok": False, "status": "NOT_REGISTERED", "error": f"Application '{app_query}' is not registered."}
-        procs = self.get_running_processes(app.get("process_names") or [])
-        if not procs:
-            return {"ok": False, "status": "FAILED", "error": f"{app['name']} is not currently running."}
-        pids = [p.pid for p in procs]
-        hwnds = self.get_window_handles(pids)
-        if hwnds and user32:
-            hwnd, title = hwnds[0]
-            focused = self._force_foreground(hwnd)
+        target_hwnd = hwnd
+        target_title = ""
+        if target_hwnd is None:
+            hwnds = self._get_window_handles_for_app(app)
+            if not hwnds:
+                return {"ok": False, "status": "FAILED", "error": f"No visible window found for {app['name']}."}
+            target_hwnd, target_title = hwnds[0]
+        else:
+            target_title = self._get_window_title(target_hwnd)
+        if not user32:
+            return {"ok": False, "status": "FAILED", "error": "Win32 user32 unavailable."}
+        user32.ShowWindow(target_hwnd, SW_MINIMIZE)
+        time.sleep(0.25)
+        minimized = bool(user32.IsIconic(target_hwnd))
+        return {
+            "ok": minimized,
+            "status": "VERIFIED" if minimized else "FAILED",
+            "app": app["name"],
+            "app_id": app["app_id"],
+            "hwnd": target_hwnd,
+            "window_title": target_title,
+            "minimized": minimized,
+            "window_state": self.get_window_state(target_hwnd),
+            "message": f"{app['name']} minimized." if minimized else f"Could not verify {app['name']} minimized state.",
+        }
+
+    def maximize_application(self, app_query: str, hwnd: Optional[int] = None) -> Dict[str, Any]:
+        """Maximizes a registered app window and verifies IsZoomed() == True."""
+        app = self.resolve_app(app_query)
+        if not app:
+            return {"ok": False, "status": "NOT_REGISTERED", "error": f"Application '{app_query}' is not registered."}
+        target_hwnd = hwnd
+        target_title = ""
+        if target_hwnd is None:
+            hwnds = self._get_window_handles_for_app(app)
+            if not hwnds:
+                return {"ok": False, "status": "FAILED", "error": f"No visible window found for {app['name']}."}
+            target_hwnd, target_title = hwnds[0]
+        else:
+            target_title = self._get_window_title(target_hwnd)
+        if not user32:
+            return {"ok": False, "status": "FAILED", "error": "Win32 user32 unavailable."}
+        user32.ShowWindow(target_hwnd, SW_MAXIMIZE)
+        time.sleep(0.25)
+        maximized = bool(user32.IsZoomed(target_hwnd))
+        return {
+            "ok": maximized,
+            "status": "VERIFIED" if maximized else "FAILED",
+            "app": app["name"],
+            "app_id": app["app_id"],
+            "hwnd": target_hwnd,
+            "window_title": target_title,
+            "maximized": maximized,
+            "window_state": self.get_window_state(target_hwnd),
+            "message": f"{app['name']} maximized." if maximized else f"Could not verify {app['name']} maximized state.",
+        }
+
+    def restore_application(self, app_query: str, hwnd: Optional[int] = None, focus: bool = True) -> Dict[str, Any]:
+        """Restores a minimized/maximized window and verifies it is no longer minimized."""
+        app = self.resolve_app(app_query)
+        if not app:
+            return {"ok": False, "status": "NOT_REGISTERED", "error": f"Application '{app_query}' is not registered."}
+        target_hwnd = hwnd
+        target_title = ""
+        if target_hwnd is None:
+            hwnds = self._get_window_handles_for_app(app)
+            if not hwnds:
+                return {"ok": False, "status": "FAILED", "error": f"No visible window found for {app['name']}."}
+            target_hwnd, target_title = hwnds[0]
+        else:
+            target_title = self._get_window_title(target_hwnd)
+        if not user32:
+            return {"ok": False, "status": "FAILED", "error": "Win32 user32 unavailable."}
+        user32.ShowWindow(target_hwnd, SW_RESTORE)
+        focused = self._force_foreground(target_hwnd) if focus else (int(user32.GetForegroundWindow()) == int(target_hwnd))
+        time.sleep(0.2)
+        st = self.get_window_state(target_hwnd)
+        restored = st.get("exists", False) and not st.get("minimized", True)
+        return {
+            "ok": restored,
+            "status": "VERIFIED" if restored else "FAILED",
+            "app": app["name"],
+            "app_id": app["app_id"],
+            "hwnd": target_hwnd,
+            "window_title": target_title,
+            "minimized": st.get("minimized", False),
+            "maximized": st.get("maximized", False),
+            "foreground": focused,
+            "window_state": st,
+            "message": f"{app['name']} restored." if restored else f"Could not restore {app['name']}.",
+        }
+
+    def focus_application(self, app_query: str, hwnd: Optional[int] = None) -> Dict[str, Any]:
+        app = self.resolve_app(app_query)
+        if not app:
+            return {"ok": False, "status": "NOT_REGISTERED", "error": f"Application '{app_query}' is not registered."}
+        if hwnd is not None:
+            target_hwnd = int(hwnd)
+            title = self._get_window_title(target_hwnd)
+        else:
+            hwnds = self._get_window_handles_for_app(app)
+            if not hwnds:
+                return {"ok": False, "status": "FAILED", "error": f"No visible window found for {app['name']}."}
+            target_hwnd, title = hwnds[0]
+        if user32:
+            focused = self._force_foreground(target_hwnd)
+            st = self.get_window_state(target_hwnd)
             return {
                 "ok": True,
                 "status": "VERIFIED" if focused else "PARTIAL",
                 "app": app["name"],
                 "app_id": app["app_id"],
-                "hwnd": hwnd,
+                "hwnd": target_hwnd,
                 "window_title": title,
                 "foreground": focused,
+                "window_state": st,
                 "message": f"Switched to {app['name']}." if focused else f"Restored {app['name']} window (foreground lock prevented focus).",
             }
         return {"ok": False, "status": "FAILED", "error": f"No visible window found for {app['name']}."}

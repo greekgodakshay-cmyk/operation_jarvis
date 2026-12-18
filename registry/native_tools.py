@@ -269,6 +269,100 @@ def tool_git_stage(files: Optional[List[str]] = None, repo_path: Optional[str] =
     from core.git_service import git_stage
     return git_stage(files=files, repo_path=repo_path)
 
+
+def tool_find_largest_files(
+    scope: Optional[str] = None,
+    limit: int = 10,
+    max_entries: int = 25000,
+) -> Dict[str, Any]:
+    """Read-only PathJail-compliant largest-file discovery. Rejects Unix '/' on Windows and skips external junctions/symlinks."""
+    import heapq
+    import os as _os
+    from pathlib import Path as _Path
+    from security.path_jail import path_jail, PathJailViolation
+
+    limit = max(1, min(int(limit or 10), 50))
+    max_entries = max(100, min(int(max_entries or 25000), 100000))
+
+    raw_scope = (scope or "").strip()
+    note = None
+    if not raw_scope or raw_scope in ("/", "\\"):
+        if raw_scope in ("/", "\\"):
+            note = "Invalid Windows root '/' remapped to authorized workspace scope."
+        target_roots = [r for r in path_jail.allowed_roots if r.exists()]
+    else:
+        cand = _Path(raw_scope)
+        if not cand.is_absolute():
+            cand = path_jail.allowed_roots[0] / cand
+        try:
+            validated = path_jail.validate_path(cand)
+        except PathJailViolation as pjv:
+            return {
+                "ok": False,
+                "error": str(pjv),
+                "authorized_scopes": [str(r) for r in path_jail.allowed_roots],
+            }
+        target_roots = [validated] if validated.exists() else []
+
+    if not target_roots:
+        return {"ok": False, "error": "No valid authorized directory available to scan.", "files": []}
+
+    skip_dirs = {".git", "__pycache__", "node_modules", ".pytest_cache"}
+    heap: List[tuple] = []
+    scanned = 0
+    truncated = False
+
+    def _is_reparse(path_str: str) -> bool:
+        try:
+            st = _os.lstat(path_str)
+            return bool(getattr(st, "st_file_attributes", 0) & 0x0400) or _os.path.islink(path_str)
+        except Exception:
+            return True
+
+    for root in target_roots:
+        root_res = root.resolve()
+        for dirpath, dirnames, filenames in _os.walk(str(root_res), followlinks=False):
+            # Prune junctions/symlinks and noisy directories
+            dirnames[:] = [
+                d for d in dirnames
+                if d not in skip_dirs and not _is_reparse(_os.path.join(dirpath, d))
+            ]
+            for fn in filenames:
+                scanned += 1
+                if scanned > max_entries:
+                    truncated = True
+                    break
+                full = _os.path.join(dirpath, fn)
+                if _is_reparse(full):
+                    continue
+                try:
+                    sz = _os.stat(full).st_size
+                except Exception:
+                    continue
+                entry = (sz, full)
+                if len(heap) < limit:
+                    heapq.heappush(heap, entry)
+                elif sz > heap[0][0]:
+                    heapq.heapreplace(heap, entry)
+            if truncated:
+                break
+        if truncated:
+            break
+
+    top = sorted(heap, key=lambda x: x[0], reverse=True)
+    files = [
+        {"path": p, "size_bytes": sz, "size_mb": round(sz / (1024 * 1024), 2)}
+        for sz, p in top
+    ]
+    return {
+        "ok": True,
+        "scopes": [str(r) for r in target_roots],
+        "scanned_files": min(scanned, max_entries),
+        "truncated": truncated,
+        "note": note,
+        "files": files,
+    }
+
 def tool_git_commit(message: str, files: Optional[List[str]] = None, repo_path: Optional[str] = None) -> Dict[str, Any]:
     from core.git_service import git_commit
     return git_commit(message=message, files=files, repo_path=repo_path)
