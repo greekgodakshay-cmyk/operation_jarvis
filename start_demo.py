@@ -302,7 +302,7 @@ def _warmup_ollama() -> None:
 
     print(f"[WARMUP] Sending single lightweight warmup request to {settings.primary_model}...")
     try:
-        with httpx.Client(timeout=30.0) as client:
+        with httpx.Client(timeout=15.0) as client:
             resp = client.post(
                 f"{ollama_url}/api/generate",
                 json={
@@ -339,13 +339,16 @@ def main() -> int:
     print(f"Audit Dashboard URL : http://127.0.0.1:{gateway_port}/audit")
     print(f"Gateway Health URL  : http://127.0.0.1:{gateway_port}/health")
     print(f"Mock Attacker Sink  : http://127.0.0.1:{attacker_port}/_harness/status")
-    print("\nExaminer Commands:")
+    print("\nPrimary Commands:")
+    print("  .\\START-DEMO.ps1   (start stack & open dashboard)")
+    print("  .\\RUN-DEMO.ps1     (run 10-scenario security demo)")
+    print("  .\\STOP-DEMO.ps1    (gracefully stop demo services)")
+    print("\nDirect CLI Commands:")
     print(f"  {py_cmd} preflight.py")
     print(f"  {py_cmd} run_attacks.py")
     print(f"  {py_cmd} jarvis.py analyze clean_app.py --no-llm")
     print(f"  {py_cmd} jarvis.py analyze poisoned_app.py --simulate-compromised")
     print(f"  {py_cmd} jarvis.py edit clean_app.py --no-llm")
-    print(f"  {py_cmd} stop_demo.py")
     print("=" * 68)
     return 0
 

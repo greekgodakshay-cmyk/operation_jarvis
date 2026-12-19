@@ -537,6 +537,22 @@ class VoiceSessionController:
             return {"ok": False, "state": VoiceState.ERROR.value, "error": f"Transcription failed: {exc}"}
         stt_ms = round((time.time() - t_stt0) * 1000.0, 1)
 
+        return self.dictate_transcript(transcript, target_app, target_hwnd, insert_into_target,
+                                      verify_readback, stt_ms, t0)
+
+    @property
+    def dictation_active(self) -> bool:
+        return self._dictation_active
+
+    def dictate_transcript(self, transcript: str, target_app=None, target_hwnd=None,
+                          insert_into_target=True, verify_readback=True, stt_ms=0.0, t0=None):
+        """Insert previously transcribed local audio under the same target and pause checks."""
+        if not self._dictation_active and not target_hwnd:
+            return {"ok": False, "error": "Dictation is not active."}
+        if self._dictation_paused or time.time() < self._speaking_until:
+            return {"ok": True, "paused": True, "inserted": False}
+        if t0 is None:
+            t0 = time.time()
         cleaned = (transcript or "").strip()
         if not cleaned or cleaned.lower().strip(".!? ") in ("", "you", "thank you", "thanks for watching"):
             return {"ok": True, "empty": True, "transcript": "", "inserted": False, "stt_ms": stt_ms}

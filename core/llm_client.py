@@ -3,6 +3,8 @@ Ollama / Qwen 3.5 9B Robust Client & Optional OpenRouter Bridge for Operation Ja
 Supports Structured JSON output, Tool Calling, Thinking Tag Extraction,
 Token Profiling, Model Attribution, and Privacy-Guarded Cloud Fallbacks.
 """
+from contextvars import ContextVar
+
 import json
 import os
 import re
@@ -14,6 +16,8 @@ from config.settings import settings
 from core.model_router import model_router, ModelTier
 from core.inference_queue import inference_queue, InferencePriority
 from core.types import TaskBudget, TASK_TOKEN_BUDGETS
+
+opensky_local_request = ContextVar("opensky_local_request", default=None)
 
 DEFAULT_OPEN_SYSTEM_PROMPT = (
     "You are JARVIS, an intellectually rigorous, local-first AI assistant. "
@@ -78,7 +82,7 @@ class OllamaLLMClient:
         self.base_url = (base_url or settings.ollama_api_url).rstrip("/")
         self.model = model or settings.primary_model
         timeout_cfg = httpx.Timeout(timeout=300.0, connect=30.0)
-        self.client = httpx.Client(base_url=self.base_url, timeout=timeout_cfg)
+        self.client = httpx.Client(base_url=self.base_url, timeout=timeout_cfg, trust_env=False)
         self.openrouter_api_key = os.getenv("OPENROUTER_API_KEY", "")
 
     def is_healthy(self) -> bool:
@@ -226,6 +230,14 @@ class OllamaLLMClient:
         Returns parsed message dict with content, attribution, duration, and token usage.
         """
         target_model = model or self.model
+        local_turn = opensky_local_request.get()
+        if local_turn is not None:
+            if local_turn.is_set():
+                raise RuntimeError("OpenSky request cancelled.")
+            if self.base_url not in ("http://127.0.0.1:11434", "http://localhost:11434"):
+                raise RuntimeError("OpenSky requires loopback Ollama.")
+            target_model = "qwen-text:latest"
+            allow_cloud = False
 
         # Calculate per-task token budget
         if num_predict is None:

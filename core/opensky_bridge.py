@@ -3,11 +3,11 @@ JARVIS <-> OpenSky Secure Orchestration Bridge.
 
 Provides:
 - Loopback-only, Bearer-token authenticated OpenAI-compatible gateway for OpenSky.
-- Single-model VRAM safety via ModelLifecycleController (Qwen 3.5 9B default, Bonsai 2-27B on demand).
+- Single-model VRAM safety via ModelLifecycleController (local qwen-text:latest).
 - Read-only SQLite memory context retrieval (JARVIS remains sole owner of memory.db).
 - Prompt-injection defense on screen/control inputs and strict Desktop Action Policy validation.
 - Tamper-evident audit logging via audit_logger.
-- Optional non-blocking Kokoro TTS (bm_george / ULTRON) for final replies.
+- Optional non-blocking Kokoro TTS (bm_george) for final replies.
 """
 import json
 import logging
@@ -41,7 +41,7 @@ OPENSKY_TOKEN_FILE = settings.task_db_path.parent / "opensky_bridge.token"
 OPENSKY_CONFIG_FILE = settings.task_db_path.parent / "opensky_bridge_config.json"
 
 OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat"
-BONSAI_CHAT_URL = "http://127.0.0.1:8080/v1/chat/completions"
+OPENSKY_MODEL = "qwen-text:latest"
 WHISPER_HEALTH_URL = "http://127.0.0.1:8178/health"
 
 MAX_STEPS = 8
@@ -312,7 +312,7 @@ class OpenSkyBridge:
 
     def _load_config(self) -> Dict[str, Any]:
         defaults = {
-            "default_model": "jarvis-qwen3.5:9b",
+            "default_model": OPENSKY_MODEL,
             "speak_final_replies": False,
             "use_memory_context": True,
             "updated_at": time.time(),
@@ -324,6 +324,7 @@ class OpenSkyBridge:
                     defaults.update(loaded)
             except Exception:
                 pass
+        defaults["default_model"] = OPENSKY_MODEL
         return defaults
 
     def save_config(self, updates: Dict[str, Any]) -> Dict[str, Any]:
@@ -369,8 +370,7 @@ class OpenSkyBridge:
             "config": dict(self._config),
             "model_lifecycle": model_status,
             "available_models": [
-                {"id": "jarvis-qwen3.5:9b", "backend": "ollama", "vision": True, "tools": True, "voice": "bm_george"},
-                {"id": "jarvis-bonsai-2-27b", "backend": "llama-server", "vision": True, "tools": True, "voice": "ULTRON"},
+                {"id": OPENSKY_MODEL, "backend": "ollama", "tools": True, "voice": "bm_george"},
             ],
         }
 
@@ -479,14 +479,8 @@ class OpenSkyBridge:
         ollama_msgs: List[Dict[str, Any]],
         has_tools: bool,
     ) -> Tuple[str, List[Dict[str, Any]]]:
-        """Executes single-model-safe inference against local Ollama qwen3.5:9b."""
-        bonsai_st = self.lifecycle.check_bonsai_status()
-        if bonsai_st.get("running"):
-            self.lifecycle.stop_bonsai()
-            self.lifecycle.verify_vram_released(target_mib=1800)
-
-        ollama_st = self.lifecycle.check_ollama_status()
-        if not ollama_st.get("running"):
+        """Run inference against the workstation's pinned Ollama model."""
+        if self.lifecycle.check_bonsai_status().get("running") or not self.lifecycle.check_ollama_status().get("running"):
             sw = self.lifecycle.switch_to_qwen(timeout_sec=30.0)
             if not sw.get("ok"):
                 raise RuntimeError("Local Ollama service could not be started.")
@@ -504,7 +498,7 @@ class OpenSkyBridge:
         if safe_gpu is not None:
             options["num_gpu"] = safe_gpu
         payload: Dict[str, Any] = {
-            "model": "qwen3.5:9b",
+            "model": OPENSKY_MODEL,
             "stream": False,
             "think": False,
             "keep_alive": "10m",
@@ -515,7 +509,8 @@ class OpenSkyBridge:
             payload["format"] = OPENSKY_FORMAT_SCHEMA
 
         def _post_ollama(req_payload: Dict[str, Any]) -> httpx.Response:
-            return httpx.post(OLLAMA_CHAT_URL, json=req_payload, timeout=120.0)
+            with httpx.Client(trust_env=False, timeout=120.0) as client:
+                return client.post(OLLAMA_CHAT_URL, json=req_payload)
 
         resp = inference_queue.execute_inference(
             _post_ollama,
@@ -546,52 +541,6 @@ class OpenSkyBridge:
             return "", validated_steps
         return answer or "Done.", []
 
-    def _run_bonsai_completion(
-        self,
-        raw_messages: List[Dict[str, Any]],
-        tools: Optional[List[Dict[str, Any]]],
-    ) -> Tuple[str, List[Dict[str, Any]]]:
-        """Executes single-model-safe inference against local Bonsai 2-27B llama-server."""
-        sw = self.lifecycle.switch_to_bonsai(timeout_sec=60.0)
-        if not sw.get("ok"):
-            raise RuntimeError(sw.get("error") or "Bonsai 2-27B could not be started.")
-
-        sanitized_msgs = []
-        for m in raw_messages:
-            nm = dict(m)
-            if nm.get("role") == "system" and isinstance(nm.get("content"), str):
-                nm["content"] = nm["content"] + ANTI_INJECTION_SYSTEM_ADDENDUM
-            sanitized_msgs.append(nm)
-
-        payload: Dict[str, Any] = {
-            "model": "bonsai",
-            "messages": sanitized_msgs,
-            "max_tokens": 1024,
-            "temperature": 0.2,
-        }
-        if tools:
-            payload["tools"] = tools
-
-        resp = httpx.post(BONSAI_CHAT_URL, json=payload, timeout=180.0)
-        if resp.status_code != 200:
-            raise RuntimeError(f"Bonsai server returned HTTP {resp.status_code}")
-
-        data = resp.json()
-        choice = (data.get("choices") or [{}])[0]
-        msg = choice.get("message") or {}
-        tool_calls = msg.get("tool_calls") or []
-        if tool_calls:
-            call = tool_calls[0]
-            fn = call.get("function") or {}
-            if fn.get("name") != "desktop":
-                raise BridgeSecurityError(f"Unsupported tool call from Bonsai: {fn.get('name')}")
-            args = json.loads(fn.get("arguments") or "{}")
-            validated_steps = validate_proposed_desktop_steps(args.get("steps"))
-            return "", validated_steps
-
-        content = str(msg.get("content") or "").strip()
-        return content or "Done.", []
-
     def handle_chat_completions(self, body: Dict[str, Any]) -> Dict[str, Any]:
         """
         Main entry point for OpenSky CustomGateway (/api/v1/opensky/v1/chat/completions).
@@ -608,13 +557,14 @@ class OpenSkyBridge:
         self._active_cancel_event.clear()
 
         try:
-            requested_model = str(body.get("model") or self._config.get("default_model") or "jarvis-qwen3.5:9b")
+            requested_model = body.get("model", OPENSKY_MODEL)
             raw_messages = body.get("messages") or []
             tools = body.get("tools")
             has_tools = bool(tools)
 
-            if requested_model not in ("jarvis-qwen3.5:9b", "jarvis-bonsai-2-27b", "qwen3.5:9b", "bonsai"):
-                raise BridgeValidationError(f"Unsupported local model '{requested_model}'. Choose jarvis-qwen3.5:9b or jarvis-bonsai-2-27b.")
+            if requested_model not in (OPENSKY_MODEL, "jarvis-qwen3.5:9b", "qwen3.5:9b"):
+                raise BridgeValidationError("OpenSky requires local qwen-text:latest.")
+            requested_model = OPENSKY_MODEL
 
             ollama_msgs, injection_detected, user_text = self._sanitize_messages_for_ollama(
                 raw_messages=raw_messages,
@@ -631,19 +581,14 @@ class OpenSkyBridge:
                     "has_tools": has_tools,
                     "message_count": len(raw_messages),
                     "injection_detected": injection_detected,
-                    "user_preview": user_text[:160],
                 }),
             )
 
             if self._active_cancel_event.is_set() or policy_engine.is_emergency_stopped():
                 raise BridgeSecurityError("Request cancelled by operator.")
 
-            if "bonsai" in requested_model:
-                answer, steps = self._run_bonsai_completion(raw_messages, tools)
-                voice_model = "bonsai"
-            else:
-                answer, steps = self._run_qwen_completion(ollama_msgs, has_tools=has_tools)
-                voice_model = "qwen3.5:9b"
+            answer, steps = self._run_qwen_completion(ollama_msgs, has_tools=has_tools)
+            voice_model = "qwen3.5:9b"
 
             if self._active_cancel_event.is_set() or policy_engine.is_emergency_stopped():
                 raise BridgeSecurityError("Request aborted before returning actions.")

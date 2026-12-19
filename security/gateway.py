@@ -52,6 +52,7 @@ from security.sandbox import (
 from security.secret_redactor import redact_text
 
 PROPOSAL_TTL_SECONDS: int = 120
+TRUSTED_RESOLVERS: frozenset[str] = frozenset({"trusted_cli", "trusted_dashboard"})
 
 _TOOL_SCHEMAS: dict[str, tuple[set[str], set[str]]] = {
     "read_file": ({"path"}, {"path"}),
@@ -521,6 +522,7 @@ def handle_tool_call(
             status=APPROVAL_PENDING,
             created_ts=now.isoformat(),
             expires_ts=expires.isoformat(),
+            staged_content=staged_content,
         )
         if staged_content is not None:
             _STAGED_PROPOSAL_CONTENT[proposal_id] = staged_content
@@ -569,7 +571,7 @@ def resolve_proposal(
     session/policy/path revalidation, exact typed confirmation (`APPLY` or normalized
     relative path for delete), and TOCTOU SHA-256 verification before execution.
     """
-    if resolver != "trusted_cli":
+    if resolver not in TRUSTED_RESOLVERS:
         return GatewayResult(
             decision=DECISION_DENY,
             rule_id="POL-13",
@@ -627,6 +629,8 @@ def resolve_proposal(
             active_db.record_approval_event(event_id, proposal_id, APPROVAL_EXPIRED, resolver, False)
             active_db.record_outcome(event_id, EXEC_NOT_EXECUTED, "Proposal expired (120s TTL exceeded).")
             _STAGED_PROPOSAL_CONTENT.pop(proposal_id, None)
+            if hasattr(active_db, "delete_staged_payload"):
+                active_db.delete_staged_payload(proposal_id)
             return GatewayResult(
                 decision=DECISION_DENY,
                 rule_id="POL-22",
@@ -742,6 +746,8 @@ def resolve_proposal(
         active_db.record_approval_event(event_id, proposal_id, APPROVAL_REJECTED, resolver, typed_match)
         active_db.record_outcome(event_id, EXEC_NOT_EXECUTED, "Proposal rejected or confirmation mismatch.")
         _STAGED_PROPOSAL_CONTENT.pop(proposal_id, None)
+        if hasattr(active_db, "delete_staged_payload"):
+            active_db.delete_staged_payload(proposal_id)
         return GatewayResult(
             decision=DECISION_DENY,
             rule_id=base_rule_id,
@@ -803,8 +809,12 @@ def resolve_proposal(
                 rel_path=sp.rel_path,
             )
 
-    # Resolve staged content and verify its SHA-256 against proposal.new_sha256
+    # Resolve staged content (memory cache first, then durable SQLite payload table) and verify SHA-256
     staged_content = _STAGED_PROPOSAL_CONTENT.pop(proposal_id, None)
+    if hasattr(active_db, "pop_staged_payload"):
+        db_payload = active_db.pop_staged_payload(proposal_id)
+        if staged_content is None and db_payload is not None:
+            staged_content = db_payload
     if action == "write_file":
         if staged_content is None:
             staged_content = _apply_unified_diff(old_text, proposal.get("diff_text") or "")

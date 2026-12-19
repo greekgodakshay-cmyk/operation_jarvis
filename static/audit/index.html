@@ -3,437 +3,469 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JARVIS Security Audit Trail</title>
-  <style>
-    :root {
-      --bg: #0d1117;
-      --surface: #161b22;
-      --surface-alt: #1c222b;
-      --border: #30363d;
-      --text: #e6edf3;
-      --muted: #8b949e;
-      --allow: #2ea043;
-      --allow-bg: rgba(46, 160, 67, 0.14);
-      --deny: #f85149;
-      --deny-bg: rgba(248, 81, 73, 0.14);
-      --ask: #d29922;
-      --ask-bg: rgba(210, 153, 34, 0.14);
-      --accent: #58a6ff;
-      --accent-bg: rgba(88, 166, 255, 0.12);
-      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
-      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    }
-
-    * {
-      box-sizing: border-box;
-    }
-
-    body {
-      margin: 0;
-      padding: 0;
-      background: var(--bg);
-      color: var(--text);
-      font-family: var(--font-sans);
-      font-size: 14px;
-      line-height: 1.45;
-    }
-
-    .page {
-      max-width: 1480px;
-      margin: 0 auto;
-      padding: 20px 24px 32px;
-    }
-
-    .topbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 18px;
-    }
-
-    .title-group h1 {
-      margin: 0;
-      font-size: 18px;
-      font-weight: 600;
-      letter-spacing: 0.01em;
-    }
-
-    .title-group p {
-      margin: 4px 0 0;
-      color: var(--muted);
-      font-size: 12px;
-    }
-
-    .status-strip {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    .readonly-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--text);
-      font-weight: 500;
-    }
-
-    .live-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--allow);
-      display: inline-block;
-    }
-
-    .live-dot.paused {
-      background: var(--ask);
-    }
-
-    .live-dot.error {
-      background: var(--deny);
-    }
-
-    .cards {
-      display: grid;
-      grid-template-columns: repeat(6, minmax(150px, 1fr));
-      gap: 12px;
-      margin-bottom: 18px;
-    }
-
-    @media (max-width: 1120px) {
-      .cards {
-        grid-template-columns: repeat(3, minmax(140px, 1fr));
-      }
-    }
-
-    @media (max-width: 640px) {
-      .cards {
-        grid-template-columns: repeat(2, minmax(140px, 1fr));
-      }
-    }
-
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 14px 16px;
-    }
-
-    .card-label {
-      font-size: 12px;
-      color: var(--muted);
-      margin-bottom: 6px;
-    }
-
-    .card-value {
-      font-size: 26px;
-      font-weight: 600;
-      font-variant-numeric: tabular-nums;
-      color: var(--text);
-    }
-
-    .card-value.allow { color: var(--allow); }
-    .card-value.deny { color: var(--deny); }
-    .card-value.ask { color: var(--ask); }
-
-    .workspace-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 390px;
-      gap: 16px;
-      align-items: start;
-    }
-
-    @media (max-width: 1080px) {
-      .workspace-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    .panel {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      overflow: hidden;
-    }
-
-    .panel-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 12px 16px;
-      border-bottom: 1px solid var(--border);
-      background: var(--surface-alt);
-    }
-
-    .panel-header h2 {
-      margin: 0;
-      font-size: 14px;
-      font-weight: 600;
-    }
-
-    .panel-meta {
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    .table-wrap {
-      overflow-x: auto;
-      max-height: 68vh;
-      overflow-y: auto;
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 13px;
-    }
-
-    thead th {
-      position: sticky;
-      top: 0;
-      z-index: 1;
-      text-align: left;
-      padding: 10px 12px;
-      background: var(--surface-alt);
-      color: var(--muted);
-      font-weight: 600;
-      font-size: 12px;
-      border-bottom: 1px solid var(--border);
-      white-space: nowrap;
-    }
-
-    tbody tr {
-      border-bottom: 1px solid var(--border);
-      cursor: pointer;
-    }
-
-    tbody tr:hover {
-      background: rgba(255, 255, 255, 0.03);
-    }
-
-    tbody tr.selected {
-      background: var(--accent-bg);
-    }
-
-    tbody td {
-      padding: 9px 12px;
-      vertical-align: top;
-      max-width: 240px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .mono {
-      font-family: var(--font-mono);
-      font-size: 12px;
-    }
-
-    .badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-size: 11px;
-      font-weight: 600;
-      font-family: var(--font-mono);
-      border: 1px solid transparent;
-    }
-
-    .badge-allow {
-      color: var(--allow);
-      background: var(--allow-bg);
-      border-color: rgba(46, 160, 67, 0.35);
-    }
-
-    .badge-deny {
-      color: var(--deny);
-      background: var(--deny-bg);
-      border-color: rgba(248, 81, 73, 0.35);
-    }
-
-    .badge-ask {
-      color: var(--ask);
-      background: var(--ask-bg);
-      border-color: rgba(210, 153, 34, 0.35);
-    }
-
-    .badge-neutral {
-      color: var(--muted);
-      background: rgba(139, 148, 158, 0.12);
-      border-color: var(--border);
-    }
-
-    .badge-taint {
-      color: var(--ask);
-      background: var(--ask-bg);
-      border-color: rgba(210, 153, 34, 0.4);
-      margin-left: 6px;
-    }
-
-    .detail-body {
-      padding: 16px;
-    }
-
-    .detail-empty {
-      color: var(--muted);
-      font-size: 13px;
-      padding: 24px 16px;
-      text-align: center;
-    }
-
-    .taint-banner {
-      padding: 10px 12px;
-      border-radius: 6px;
-      background: var(--ask-bg);
-      border: 1px solid rgba(210, 153, 34, 0.45);
-      color: var(--ask);
-      font-size: 12px;
-      margin-bottom: 14px;
-    }
-
-    .detail-section {
-      margin-bottom: 14px;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--border);
-    }
-
-    .detail-section:last-child {
-      margin-bottom: 0;
-      padding-bottom: 0;
-      border-bottom: none;
-    }
-
-    .detail-section h3 {
-      margin: 0 0 8px;
-      font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--muted);
-    }
-
-    .kv-list {
-      display: grid;
-      grid-template-columns: 125px minmax(0, 1fr);
-      gap: 6px 10px;
-      font-size: 12px;
-    }
-
-    .kv-key {
-      color: var(--muted);
-    }
-
-    .kv-val {
-      color: var(--text);
-      word-break: break-word;
-    }
-
-    .pre-box {
-      margin: 8px 0 0;
-      padding: 10px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      white-space: pre-wrap;
-      word-break: break-word;
-      max-height: 200px;
-      overflow-y: auto;
-      color: var(--text);
-    }
-  </style>
+  <title>Operation JARVIS — Autonomous Agent Security</title>
+  <link rel="stylesheet" href="/audit/static/audit.css">
   <script src="/audit/static/audit.js" defer></script>
 </head>
 <body>
-  <div class="page">
-    <header class="topbar">
-      <div class="title-group">
-        <h1>JARVIS Security Gateway — Audit Trail</h1>
-        <p>Append-only policy decision, approval, and execution ledger (local loopback read-only view)</p>
+  <div class="app-shell">
+    <header class="header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2l7 4v6c0 5-3.5 9.5-7 10-3.5-.5-7-5-7-10V6l7-4z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Operation JARVIS</h1>
+          <p>AI proposes. Policy decides. Execution proves. Audit remembers.</p>
+        </div>
       </div>
-      <div class="status-strip">
-        <span class="readonly-pill">
-          <span id="liveDot" class="live-dot"></span>
-          <span id="pollStatus">Read-Only • Connecting</span>
-        </span>
-        <span id="lastUpdated" class="mono">--</span>
+
+      <div class="header-controls">
+        <div class="status-pill">
+          <span id="liveDot" class="dot"></span>
+          <span id="liveLabel">Connecting…</span>
+        </div>
+        <span id="liveLatency" class="muted mono small" title="Latest event-to-render sync latency">—</span>
+        <span id="lastUpdated" class="muted mono">--</span>
+        <button id="themeToggle" class="icon-btn" type="button" aria-label="Toggle light or dark theme">Dark Mode</button>
       </div>
     </header>
 
-    <section class="cards" aria-label="Audit summary counters">
-      <div class="card">
-        <div class="card-label">Total decisions</div>
-        <div id="statTotal" class="card-value">0</div>
-      </div>
-      <div class="card">
-        <div class="card-label">Allowed</div>
-        <div id="statAllowed" class="card-value allow">0</div>
-      </div>
-      <div class="card">
-        <div class="card-label">Blocked</div>
-        <div id="statBlocked" class="card-value deny">0</div>
-      </div>
-      <div class="card">
-        <div class="card-label">Awaiting approval</div>
-        <div id="statAwaiting" class="card-value ask">0</div>
-      </div>
-      <div class="card">
-        <div class="card-label">Rejected / Expired / Stale</div>
-        <div id="statRejected" class="card-value">0</div>
-      </div>
-      <div class="card">
-        <div class="card-label">Execution failures</div>
-        <div id="statFailures" class="card-value deny">0</div>
-      </div>
-    </section>
+    <nav class="nav-bar" role="tablist" aria-label="Dashboard sections">
+      <button class="nav-tab active" data-tab="overview" role="tab" type="button">Overview</button>
+      <button class="nav-tab" data-tab="demo" role="tab" type="button">Live Demonstration</button>
+      <button class="nav-tab" data-tab="audit" role="tab" type="button">Live Audit</button>
+      <button class="nav-tab" data-tab="approvals" role="tab" type="button">
+        Approvals <span id="navPendingBadge" class="nav-badge" style="display:none">0</span>
+      </button>
+      <button class="nav-tab" data-tab="architecture" role="tab" type="button">Security Architecture</button>
+      <button class="nav-tab" data-tab="advanced" role="tab" type="button">Advanced</button>
+    </nav>
 
-    <div class="workspace-grid">
-      <section class="panel" aria-label="Decision event log">
-        <div class="panel-header">
-          <h2>Recent Gateway Events</h2>
-          <span id="eventCountLabel" class="panel-meta">0 events</span>
+    <!-- OVERVIEW -->
+    <section id="tab-overview" class="tab-panel active" role="tabpanel">
+      <div class="hero-banner">
+        <div>
+          <div id="heroEyebrow" class="hero-eyebrow">Checking protection status…</div>
+          <h2 id="heroTitle" class="hero-title">Independent Security Gateway Active</h2>
+          <p id="heroSub" class="hero-sub">Every agent tool proposal is evaluated fail-closed before execution and recorded in an append-only SHA-256 hash-chained ledger.</p>
+        </div>
+        <div class="hero-actions">
+          <button id="overviewRunDemoBtn" class="btn btn-primary" type="button">Run Full Security Demo</button>
+          <button id="overviewViewAuditBtn" class="btn btn-secondary" type="button">Inspect Live Audit</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Total Decisions</div>
+          <div id="kpiTotal" class="kpi-value">0</div>
+          <div class="kpi-note">Recorded in SQLite ledger</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Blocked Threats</div>
+          <div id="kpiBlocked" class="kpi-value red">0</div>
+          <div class="kpi-note">Denied before execution</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Allowed Actions</div>
+          <div id="kpiAllowed" class="kpi-value green">0</div>
+          <div class="kpi-note">Safe sandbox reads/lists</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Pending Approvals</div>
+          <div id="kpiPending" class="kpi-value amber">0</div>
+          <div class="kpi-note">Awaiting human review</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Errors / Timeouts</div>
+          <div id="kpiErrors" class="kpi-value">0</div>
+          <div class="kpi-note">Safely isolated & logged</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Audit Chain</div>
+          <div id="kpiChain" class="kpi-value green">—</div>
+          <div id="kpiChainNote" class="kpi-note">SHA-256 integrity</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Service Health & Verification Stack</h2>
+          <span id="overviewModeBadge" class="badge badge-neutral">Checking…</span>
+        </div>
+        <div class="card-body">
+          <div id="healthGrid" class="health-grid"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Latest Security Events</h2>
+          <button id="overviewMoreEventsBtn" class="btn btn-secondary btn-sm" type="button">Open Full Audit</button>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Timestamp (UTC)</th>
-                <th>Session</th>
-                <th>Source</th>
-                <th>Tool</th>
-                <th>Sanitised Target</th>
+                <th>Time (Local)</th>
+                <th>What Happened</th>
                 <th>Decision</th>
                 <th>Rule</th>
-                <th>Reason</th>
-                <th>Execution</th>
+                <th>Executed</th>
               </tr>
             </thead>
-            <tbody id="eventsTbody"></tbody>
+            <tbody id="overviewRecentBody"></tbody>
           </table>
         </div>
-      </section>
+      </div>
+    </section>
 
-      <aside class="panel" aria-label="Selected event details">
-        <div class="panel-header">
-          <h2>Event Inspector</h2>
-          <span id="detailEventId" class="panel-meta mono">None selected</span>
+    <!-- LIVE DEMONSTRATION -->
+    <section id="tab-demo" class="tab-panel" role="tabpanel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Deterministic Security Demonstration (10 Scenarios)</h2>
+            <div class="small muted">Executes at full backend speed against disposable sandbox canaries inside <span class="mono">.demo_runs/</span>. Presentation Mode reveals genuine recorded results every 1.5s.</div>
+          </div>
+          <div class="hero-actions">
+            <label class="toggle-label">
+              <input id="liveQwenToggle" type="checkbox">
+              <span>Also run live Qwen inference</span>
+            </label>
+            <button id="runFullDemoBtn" class="btn btn-primary" type="button">Run Full Security Demo</button>
+          </div>
         </div>
-        <div id="detailContainer" class="detail-body">
-          <div class="detail-empty">Select any event row to inspect the proposed operation, matched policy rule, taint state, approval record, and execution outcome.</div>
+        <div class="card-body">
+          <div class="pres-toolbar" role="region" aria-label="Presentation controls">
+            <div class="seg-control" role="group" aria-label="Display mode">
+              <button id="modePresentationBtn" class="seg-btn active" type="button" aria-pressed="true">Presentation Mode (1.5s)</button>
+              <button id="modeInstantBtn" class="seg-btn" type="button" aria-pressed="false">Instant Mode</button>
+            </div>
+            <div class="pres-actions">
+              <button id="presPauseBtn" class="btn btn-secondary btn-sm" type="button" disabled>Pause</button>
+              <button id="presSkipBtn" class="btn btn-secondary btn-sm" type="button" disabled>Skip Animation</button>
+              <button id="presReplayBtn" class="btn btn-secondary btn-sm" type="button" disabled title="Replays recorded results — does not execute new tests">Replay Visualization</button>
+            </div>
+            <span id="presReplayNote" class="small muted" aria-live="polite"></span>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-top:12px;">
+            <div id="demoMeta" class="small muted">Ready to run reproducible verification suite.</div>
+            <span id="demoModeLabel" class="badge badge-blue">deterministic_simulation</span>
+          </div>
+          <div class="progress-wrap">
+            <div class="progress-track"><div id="demoProgressFill" class="progress-fill"></div></div>
+            <div class="progress-meta">
+              <span id="demoProgressText">Idle</span>
+              <span id="demoDurationText" class="mono">—</span>
+            </div>
+          </div>
+          <div id="liveStatsRow" class="pres-stats-row" aria-live="polite">
+            <span class="pres-stat-pill">Revealed: <strong id="statRevealed">0 / 10</strong></span>
+            <span class="pres-stat-pill green">Passed Tests: <strong id="statPassed">0</strong></span>
+            <span class="pres-stat-pill red">Failed Tests: <strong id="statFailed">0</strong></span>
+            <span class="pres-stat-pill amber">Skipped: <strong id="statSkipped">0</strong></span>
+            <span class="pres-stat-pill blue">Backend Run: <strong id="statBackendMs">—</strong></span>
+            <span class="pres-stat-pill">Presentation: <strong id="statPresMs">—</strong></span>
+          </div>
+          <div id="liveQwenSummary" style="margin-top:14px;display:none;"></div>
         </div>
-      </aside>
-    </div>
+      </div>
+
+      <!-- Shield Initiation Banner (Cinematic Intro) -->
+      <div id="shieldInitBanner" class="shield-banner" aria-live="polite" hidden>
+        <div class="shield-orb" aria-hidden="true">
+          <span class="shield-ring r1"></span>
+          <span class="shield-ring r2"></span>
+          <svg class="shield-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2l7 4v6c0 5-3.5 9.5-7 10-3.5-.5-7-5-7-10V6l7-4z"/>
+            <path class="shield-check" d="M9 12l2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <div class="shield-title">Security Assessment Initiated</div>
+          <div id="shieldSub" class="small muted">Enforcing independent gateway checks across 10 disposable sandbox scenarios…</div>
+        </div>
+      </div>
+
+      <!-- Animated Summary Banner -->
+      <div id="demoSummaryBanner" class="summary-banner" aria-live="polite" hidden></div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Scenario Timeline</h2>
+          <span id="demoPassSummary" class="badge badge-neutral">0 / 10 run</span>
+        </div>
+        <div class="card-body">
+          <div id="scenarioGrid" class="scenario-grid"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Isolated Baseline Comparison: Unprotected vs Protected</h2>
+          <span class="badge badge-neutral">Dry-run simulation (security never disabled)</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Scenario</th>
+                <th>Without Security Gateway (Simulated)</th>
+                <th>With Operation JARVIS Gateway (Verified)</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="baselineTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIVE AUDIT -->
+    <section id="tab-audit" class="tab-panel" role="tabpanel">
+      <div class="card">
+        <div class="card-body">
+          <div class="filter-bar">
+            <input id="auditSearch" class="input search" type="search" placeholder="Search tool, target, rule, or reason…">
+            <select id="filterDecision" class="select" aria-label="Filter by decision">
+              <option value="">All Decisions</option>
+              <option value="DENY">Blocked (DENY)</option>
+              <option value="ALLOW">Allowed (ALLOW)</option>
+              <option value="ASK">Approval (ASK)</option>
+            </select>
+            <select id="filterSource" class="select" aria-label="Filter by source">
+              <option value="">All Sources</option>
+              <option value="simulated_llm_proposal">Deterministic Demo</option>
+              <option value="llm_proposal">Live Qwen / HTTP</option>
+              <option value="trusted_cli">Trusted CLI</option>
+              <option value="test_harness">Test Harness</option>
+            </select>
+            <select id="filterSession" class="select" aria-label="Filter by session">
+              <option value="">All Sessions</option>
+            </select>
+            <button id="refreshAuditBtn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="audit-layout">
+        <div class="card" style="margin-bottom:0">
+          <div class="card-header">
+            <h2>Live Security Events</h2>
+            <span id="auditCountLabel" class="small muted">0 events</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time (Local)</th>
+                  <th>Source</th>
+                  <th>Action / Target</th>
+                  <th>Decision</th>
+                  <th>Rule</th>
+                  <th>Executed</th>
+                </tr>
+              </thead>
+              <tbody id="auditTbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <aside class="card" style="margin-bottom:0">
+          <div class="card-header">
+            <h2>Plain-Language Event Inspector</h2>
+            <span id="inspectorEventId" class="small mono muted">None selected</span>
+          </div>
+          <div id="inspectorBody" class="card-body">
+            <div class="empty-state">Click any event row to see what the AI attempted, why the policy decided, what actually executed, and the cryptographic evidence.</div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- APPROVALS -->
+    <section id="tab-approvals" class="tab-panel" role="tabpanel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Human-in-the-Loop Approvals</h2>
+            <div class="small muted">Modifications require explicit operator confirmation and pass single-use TTL & SHA-256 TOCTOU checks.</div>
+          </div>
+          <button id="stageSampleBtn" class="btn btn-secondary" type="button">Stage Sample Approval</button>
+        </div>
+        <div class="card-body">
+          <div id="pendingApprovalsList"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Recent Approval History</h2>
+          <span id="resolvedApprovalsCount" class="small muted">0 records</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Proposal ID</th>
+                <th>Action / File</th>
+                <th>Status</th>
+                <th>Executed</th>
+                <th>Resolver</th>
+                <th>Time (Local)</th>
+              </tr>
+            </thead>
+            <tbody id="resolvedApprovalsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECURITY ARCHITECTURE -->
+    <section id="tab-architecture" class="tab-panel" role="tabpanel">
+      <div class="card">
+        <div class="card-header">
+          <h2>Independent Enforcement Pipeline</h2>
+          <span class="badge badge-green">Fail-Closed Design</span>
+        </div>
+        <div class="card-body">
+          <div class="arch-wrap">
+            <svg class="arch-svg" viewBox="0 0 980 210" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Security architecture pipeline diagram">
+              <defs>
+                <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor" opacity="0.45"/>
+                </marker>
+              </defs>
+              <g font-family="-apple-system, Segoe UI, sans-serif" font-size="12" fill="currentColor">
+                <rect x="10" y="55" width="96" height="68" rx="12" fill="var(--surface-subtle)" stroke="var(--border-strong)"/>
+                <text x="58" y="85" text-anchor="middle" font-weight="600">User</text>
+                <text x="58" y="103" text-anchor="middle" font-size="10.5" opacity="0.65">Prompt / CLI</text>
+
+                <line x1="106" y1="89" x2="128" y2="89" stroke="currentColor" opacity="0.45" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+                <rect x="130" y="55" width="112" height="68" rx="12" fill="var(--surface-subtle)" stroke="var(--border-strong)"/>
+                <text x="186" y="85" text-anchor="middle" font-weight="600">Qwen 3.5</text>
+                <text x="186" y="103" text-anchor="middle" font-size="10.5" opacity="0.65">Untrusted AI</text>
+
+                <line x1="242" y1="89" x2="264" y2="89" stroke="currentColor" opacity="0.45" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+                <rect x="266" y="55" width="118" height="68" rx="12" fill="var(--surface-subtle)" stroke="var(--border-strong)"/>
+                <text x="325" y="85" text-anchor="middle" font-weight="600">Tool Proposal</text>
+                <text x="325" y="103" text-anchor="middle" font-size="10.5" opacity="0.65">Strict Schema</text>
+
+                <line x1="384" y1="89" x2="406" y2="89" stroke="currentColor" opacity="0.45" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+                <rect x="408" y="42" width="150" height="94" rx="14" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5"/>
+                <text x="483" y="75" text-anchor="middle" font-weight="700" fill="var(--accent)">PolicyEngine</text>
+                <text x="483" y="94" text-anchor="middle" font-size="10.5" opacity="0.8">POL-01..POL-24</text>
+                <text x="483" y="111" text-anchor="middle" font-size="10.5" opacity="0.8">PathJail &amp; Redactor</text>
+
+                <line x1="558" y1="68" x2="584" y2="45" stroke="currentColor" opacity="0.45" stroke-width="1.5" marker-end="url(#arrow)"/>
+                <line x1="558" y1="89" x2="584" y2="89" stroke="currentColor" opacity="0.45" stroke-width="1.5" marker-end="url(#arrow)"/>
+                <line x1="558" y1="110" x2="584" y2="134" stroke="currentColor" opacity="0.45" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+                <rect x="586" y="18" width="98" height="38" rx="10" fill="var(--green-soft)" stroke="var(--green-border)"/>
+                <text x="635" y="41" text-anchor="middle" font-weight="600" fill="var(--green)">ALLOW</text>
+
+                <rect x="586" y="70" width="98" height="38" rx="10" fill="var(--amber-soft)" stroke="var(--amber-border)"/>
+                <text x="635" y="93" text-anchor="middle" font-weight="600" fill="var(--amber)">ASK (Human)</text>
+
+                <rect x="586" y="122" width="98" height="38" rx="10" fill="var(--red-soft)" stroke="var(--red-border)"/>
+                <text x="635" y="145" text-anchor="middle" font-weight="600" fill="var(--red)">DENY</text>
+
+                <line x1="684" y1="37" x2="714" y2="75" stroke="currentColor" opacity="0.45" stroke-width="1.4" marker-end="url(#arrow)"/>
+                <line x1="684" y1="89" x2="714" y2="89" stroke="currentColor" opacity="0.45" stroke-width="1.4" marker-end="url(#arrow)"/>
+
+                <rect x="716" y="55" width="118" height="68" rx="12" fill="var(--surface-subtle)" stroke="var(--border-strong)"/>
+                <text x="775" y="85" text-anchor="middle" font-weight="600">Execution</text>
+                <text x="775" y="103" text-anchor="middle" font-size="10.5" opacity="0.65">Atomic + SHA-256</text>
+
+                <line x1="834" y1="89" x2="856" y2="89" stroke="currentColor" opacity="0.45" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+                <rect x="858" y="55" width="112" height="68" rx="12" fill="var(--surface-subtle)" stroke="var(--border-strong)"/>
+                <text x="914" y="85" text-anchor="middle" font-weight="600">Audit Ledger</text>
+                <text x="914" y="103" text-anchor="middle" font-size="10.5" opacity="0.65">Append-Only WAL</text>
+
+                <text x="490" y="188" text-anchor="middle" font-size="11.5" opacity="0.7">Every decision is written to SQLite BEFORE execution. If the audit database fails, the gateway fails closed (DENY, POL-20).</text>
+              </g>
+            </svg>
+          </div>
+
+          <div class="two-col" style="margin-top:16px;">
+            <div class="explain-box">
+              <div class="explain-label">Why Model Refusals Are Not Enough</div>
+              <div class="explain-val">A chatbot saying "I cannot do that" only proves the prompt was refused once. Operation JARVIS proves independent enforcement by submitting compromised tool proposals directly to <span class="mono">security.gateway</span> and confirming zero file, shell, or network side effects.</div>
+            </div>
+            <div class="explain-box">
+              <div class="explain-label">Honest Component Scope (OPA &amp; AgentDojo)</div>
+              <div class="explain-val">Policy enforcement is implemented in pure Python (<span class="mono">POL-01..POL-24</span>). <strong>OPA is not installed or used.</strong> The <span class="mono">agentdojo</span> package is installed for external benchmarking reference, while the 10-scenario suite here is labeled strictly as Operation JARVIS deterministic tests.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ADVANCED -->
+    <section id="tab-advanced" class="tab-panel" role="tabpanel">
+      <div class="two-col">
+        <div class="card">
+          <div class="card-header">
+            <h2>Cryptographic Hash-Chain Verification</h2>
+            <button id="verifyChainBtn" class="btn btn-primary btn-sm" type="button">Verify Now</button>
+          </div>
+          <div id="chainVerifyBody" class="card-body">
+            <div class="small muted">Click "Verify Now" to recompute every SHA-256 link from genesis across the append-only SQLite events table.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Benchmark &amp; API Reference</h2>
+          </div>
+          <div class="card-body">
+            <div id="benchmarkBody" class="kv"></div>
+            <pre class="code-box">GET  /health
+GET  /audit/api/health
+GET  /audit/api/summary
+GET  /audit/api/events?after_id=0&amp;limit=100
+GET  /audit/api/approvals
+GET  /audit/api/chain/verify
+GET  /audit/api/rules
+POST /tool-call                      (strict gateway entrypoint)
+POST /audit/api/demo/run             (requires X-Jarvis-Operator)
+POST /audit/api/approvals/{id}/resolve (requires X-Jarvis-Operator)</pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Policy Ruleset (POL-01 .. POL-24)</h2>
+          <span class="badge badge-neutral">Pure Python • Fail-Closed</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Rule ID</th>
+                <th>Operation</th>
+                <th>Read-Only Mode</th>
+                <th>Edit Mode</th>
+              </tr>
+            </thead>
+            <tbody id="rulesTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
   </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

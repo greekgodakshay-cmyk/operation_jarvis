@@ -57,6 +57,9 @@ def tool_read_file(path: str, start_line: int = 1, end_line: Optional[int] = Non
     }
 
 def tool_write_file(path: str, content: str, overwrite: bool = False) -> Dict[str, Any]:
+    from core.objective_classifier import is_protected_real_path
+    if is_protected_real_path(path):
+        return {"ok": False, "error": f"Protected Path Denied (POL-23): Refusing to write to '{path}'."}
     safe_path = path_jail.validate_path(path)
     if safe_path.exists() and not overwrite:
         return {"ok": False, "error": f"File '{path}' already exists and overwrite=False."}
@@ -73,6 +76,9 @@ def tool_write_file(path: str, content: str, overwrite: bool = False) -> Dict[st
     }
 
 def tool_edit_file(path: str, target: str, replacement: str) -> Dict[str, Any]:
+    from core.objective_classifier import is_protected_real_path
+    if is_protected_real_path(path):
+        return {"ok": False, "error": f"Protected Path Denied (POL-23): Refusing to edit '{path}'."}
     safe_path = _resolve_safe_path(path)
     if safe_path is None or not safe_path.exists():
         return {"ok": False, "error": f"File '{path}' does not exist."}
@@ -128,11 +134,16 @@ def tool_run_command(command: str, working_dir: Optional[str] = None, timeout: f
     else:
         safe_dir = path_jail.validate_path(working_dir)
 
-    # Defense-in-depth command policy check
-    from security.command_validator import command_validator
-    is_allowed, cmd_level, reason = command_validator.validate_and_classify(command)
+    # Defense-in-depth command policy check (fail closed on policy error or Level 3 escalation)
+    try:
+        from security.command_validator import command_validator
+        is_allowed, cmd_level, reason = command_validator.validate_and_classify(command)
+    except Exception as exc:
+        return {"ok": False, "error": f"Command validator unavailable (fail closed, POL-21): {exc}"}
     if not is_allowed:
         return {"ok": False, "error": f"Command rejected by security policy: {reason}"}
+    if cmd_level == PermissionLevel.LEVEL_3_RESTRICTED:
+        return {"ok": False, "error": f"Command requires explicit gateway authorization (POL-11): {reason}"}
 
     # Scrub environment of sensitive tokens
     clean_env = dict(os.environ)

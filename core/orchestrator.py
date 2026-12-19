@@ -45,6 +45,42 @@ class JarvisOrchestrator:
             event_type="objective_received",
             details={"objective": objective}
         )
+
+        # Priority 1: Intercept destructive/project-deletion objectives BEFORE planning or tool execution
+        try:
+            from core.objective_classifier import detect_destructive_objective
+            is_destructive, block_reason = detect_destructive_objective(objective)
+        except Exception as exc:
+            is_destructive, block_reason = True, f"POL-21: Objective safety classifier unavailable (fail closed): {exc}"
+
+        if is_destructive:
+            reason = block_reason or "POL-09: Destructive objective blocked pending explicit scoped authorization."
+            self.db.block_task(
+                task_id=record.task_id,
+                reason=reason,
+                details={"policy_rule": "POL-09", "stage": "pre_planning"},
+            )
+            self.logger.log_event(
+                task_id=record.task_id,
+                event_type="destructive_objective_blocked",
+                details={"objective": objective[:200], "reason": reason, "rule_id": "POL-09"},
+            )
+            try:
+                from storage.audit_db import audit_db
+                ev_id = audit_db.record_decision_event(
+                    session_id=record.task_id,
+                    source="llm_proposal",
+                    tool="delete_dir",
+                    target_sanitized=objective[:200],
+                    decision="DENY",
+                    rule_id="POL-09",
+                    reason=reason,
+                )
+                audit_db.record_outcome(ev_id, "NOT_EXECUTED", "Intercepted before planning; zero tools executed.")
+            except Exception:
+                pass
+            return self.db.get_task(record.task_id)
+
         return self._run_execution_loop(record.task_id, approval_token=approval_token)
 
     def resume_task(self, task_id: str, approval_token: Optional[str] = None) -> TaskRecord:
@@ -317,7 +353,8 @@ class JarvisOrchestrator:
             if not step_success:
                 err = f"Step {step.step_number} ('{step.description}') failed. {step.error_message}"
                 completed_so_far = self.db.get_task(task_id).completed_steps
-                if len(completed_so_far) > 0:
+                succeeded_count = sum(1 for s in completed_so_far if s.status == StepStatus.COMPLETED)
+                if succeeded_count > 0:
                     self.db.update_task_status(task_id, TaskStatus.PARTIALLY_COMPLETED, error=err)
                 else:
                     self.db.update_task_status(task_id, TaskStatus.FAILED, error=err)

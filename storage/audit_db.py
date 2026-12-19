@@ -91,6 +91,12 @@ CREATE TABLE IF NOT EXISTS outcomes (
     sha256_after TEXT
 );
 
+CREATE TABLE IF NOT EXISTS proposal_payloads (
+    proposal_id TEXT PRIMARY KEY,
+    content TEXT NOT NULL,
+    created_ts TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_events_session_id ON events(session_id);
 CREATE INDEX IF NOT EXISTS idx_events_decision ON events(decision);
 CREATE INDEX IF NOT EXISTS idx_proposals_status ON proposals(status);
@@ -213,7 +219,40 @@ class AuditDB:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._last_hash = GENESIS_HASH
+        self._subscribers_lock = threading.Lock()
+        self._subscribers: list[Any] = []
         self._init_db()
+
+    def subscribe(self, callback: Any) -> None:
+        """Register a non-blocking callback invoked after each committed audit event."""
+        with self._subscribers_lock:
+            if callback not in self._subscribers:
+                self._subscribers.append(callback)
+
+    def unsubscribe(self, callback: Any) -> None:
+        with self._subscribers_lock:
+            try:
+                self._subscribers.remove(callback)
+            except ValueError:
+                pass
+
+    def _notify_subscribers(self, event_id: int) -> None:
+        with self._subscribers_lock:
+            callbacks = list(self._subscribers)
+        for cb in callbacks:
+            try:
+                cb(event_id)
+            except Exception:
+                pass
+
+    def get_latest_event_id(self) -> int:
+        """Fast indexed lookup of the latest committed event ID."""
+        conn = self._get_ro_conn()
+        try:
+            row = conn.execute("SELECT COALESCE(MAX(id), 0) AS max_id FROM events").fetchone()
+            return int(row["max_id"]) if row else 0
+        finally:
+            conn.close()
 
     def _get_rw_conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=5.0)
@@ -412,12 +451,14 @@ class AuditDB:
                 )
                 conn.commit()
                 self._last_hash = row_hash
-                return int(cur.lastrowid)
+                new_event_id = int(cur.lastrowid)
             except Exception:
                 conn.rollback()
                 raise
             finally:
                 conn.close()
+        self._notify_subscribers(new_event_id)
+        return new_event_id
 
     def record_proposal(
         self,
@@ -435,11 +476,12 @@ class AuditDB:
         created_ts: str | None = None,
         expires_ts: str | None = None,
         used: bool | int = False,
+        staged_content: str | None = None,
     ) -> None:
         now = _utc_now()
         c_ts = created_ts or now.isoformat()
         e_ts = expires_ts or (now + timedelta(seconds=ttl_seconds)).isoformat()
-        clean_diff = sanitize_text(diff_text, max_len=500) if diff_text is not None else None
+        clean_diff = sanitize_text(diff_text, max_len=4000) if diff_text is not None else None
         clean_rel_path = sanitize_text(rel_path, max_len=500)
         clean_action = sanitize_text(action, max_len=64)
         clean_status = sanitize_text(status, max_len=32)
@@ -472,8 +514,125 @@ class AuditDB:
                             1 if used else 0,
                         ),
                     )
+                    if staged_content is not None:
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO proposal_payloads (proposal_id, content, created_ts)
+                            VALUES (?, ?, ?)
+                            """,
+                            (proposal_id, staged_content, c_ts),
+                        )
             finally:
                 conn.close()
+
+    def pop_staged_payload(self, proposal_id: str) -> str | None:
+        """Retrieve and delete full staged proposal content (SHA-256 verified by caller)."""
+        with self._lock:
+            conn = self._get_rw_conn()
+            try:
+                with conn:
+                    row = conn.execute(
+                        "SELECT content FROM proposal_payloads WHERE proposal_id = ?",
+                        (proposal_id,),
+                    ).fetchone()
+                    if row is None:
+                        return None
+                    conn.execute(
+                        "DELETE FROM proposal_payloads WHERE proposal_id = ?",
+                        (proposal_id,),
+                    )
+                    return str(row["content"])
+            finally:
+                conn.close()
+
+    def delete_staged_payload(self, proposal_id: str) -> None:
+        """Remove staged payload after reject/expire/stale."""
+        with self._lock:
+            conn = self._get_rw_conn()
+            try:
+                with conn:
+                    conn.execute(
+                        "DELETE FROM proposal_payloads WHERE proposal_id = ?",
+                        (proposal_id,),
+                    )
+            finally:
+                conn.close()
+
+    def list_proposals(self, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        """Read-only list of proposals with latest approval and outcome state."""
+        safe_limit = max(1, min(int(limit), 200))
+        now_iso = _utc_now_iso()
+        conn = self._get_ro_conn()
+        try:
+            params: list[Any] = []
+            where = ""
+            if status:
+                where = "WHERE p.status = ?"
+                params.append(status)
+            params.append(safe_limit)
+            rows = conn.execute(
+                f"""
+                SELECT
+                    p.proposal_id, p.event_id, p.session_id, p.action, p.rel_path,
+                    p.old_sha256, p.new_sha256, p.diff_text, p.diff_hash,
+                    p.status, p.created_ts, p.expires_ts, p.used,
+                    e.source, e.rule_id, e.reason,
+                    s.mode AS session_mode, s.tainted AS session_tainted,
+                    ae.resolver AS approval_resolver, ae.ts_utc AS approval_ts,
+                    o.execution, o.detail_sanitized AS execution_detail
+                FROM proposals p
+                LEFT JOIN events e ON e.id = p.event_id
+                LEFT JOIN sessions s ON s.session_id = p.session_id
+                LEFT JOIN approval_events ae ON ae.id = (
+                    SELECT ae2.id FROM approval_events ae2
+                    WHERE ae2.proposal_id = p.proposal_id
+                    ORDER BY ae2.id DESC LIMIT 1
+                )
+                LEFT JOIN outcomes o ON o.id = (
+                    SELECT o2.id FROM outcomes o2
+                    WHERE o2.event_id = p.event_id
+                    ORDER BY o2.id DESC LIMIT 1
+                )
+                {where}
+                ORDER BY p.created_ts DESC
+                LIMIT ?
+                """,
+                tuple(params),
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                item = dict(r)
+                exp = str(item.get("expires_ts") or "")
+                item["is_expired"] = bool(
+                    item.get("status") == "PENDING" and exp and exp <= now_iso
+                )
+                out.append(item)
+            return out
+        finally:
+            conn.close()
+
+    def list_sessions(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Read-only list of recent sessions with event counts."""
+        safe_limit = max(1, min(int(limit), 200))
+        conn = self._get_ro_conn()
+        try:
+            rows = conn.execute(
+                """
+                SELECT
+                    s.session_id, s.mode, s.workspace, s.created_ts, s.expires_ts,
+                    s.tainted, s.taint_source, s.delete_proposals,
+                    COUNT(e.id) AS event_count
+                FROM sessions s
+                LEFT JOIN events e ON e.session_id = s.session_id
+                GROUP BY s.session_id
+                ORDER BY s.created_ts DESC
+                LIMIT ?
+                """,
+                (safe_limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
 
     def get_proposal(self, proposal_id: str) -> dict[str, Any] | None:
         conn = self._get_rw_conn()
@@ -598,8 +757,14 @@ class AuditDB:
             rejected_row = conn.execute(
                 "SELECT COUNT(*) AS cnt FROM approval_events WHERE status IN ('REJECTED', 'EXPIRED', 'STALE')"
             ).fetchone()
+            approved_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM approval_events WHERE status = 'APPROVED'"
+            ).fetchone()
             failures_row = conn.execute(
                 "SELECT COUNT(*) AS cnt FROM outcomes WHERE execution = 'FAILED'"
+            ).fetchone()
+            tainted_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM sessions WHERE tainted = 1"
             ).fetchone()
             return {
                 "total": int(event_row["total"]),
@@ -607,19 +772,51 @@ class AuditDB:
                 "blocked": int(event_row["blocked"]),
                 "ask_total": int(event_row["ask_total"]),
                 "awaiting_approval": int(awaiting_row["cnt"]),
+                "approved_actions": int(approved_row["cnt"]),
                 "rejected_expired_stale": int(rejected_row["cnt"]),
                 "execution_failures": int(failures_row["cnt"]),
+                "tainted_sessions": int(tainted_row["cnt"]),
             }
         finally:
             conn.close()
 
-    def list_events(self, after_id: int = 0, limit: int = 100) -> list[dict[str, Any]]:
+    def list_events(
+        self,
+        after_id: int = 0,
+        limit: int = 100,
+        *,
+        session_id: str | None = None,
+        decision: str | None = None,
+        source: str | None = None,
+        search: str | None = None,
+    ) -> list[dict[str, Any]]:
         safe_after_id = max(0, int(after_id))
         safe_limit = max(1, min(int(limit), 500))
+        clauses = ["e.id > ?"]
+        params: list[Any] = [safe_after_id]
+        if session_id:
+            clauses.append("e.session_id = ?")
+            params.append(session_id)
+        if decision:
+            clauses.append("e.decision = ?")
+            params.append(decision.upper())
+        if source:
+            clauses.append("e.source = ?")
+            params.append(source)
+        if search:
+            like = f"%{search.strip()}%"
+            clauses.append(
+                "(e.tool LIKE ? OR e.target_sanitized LIKE ? OR e.rule_id LIKE ? "
+                "OR e.reason LIKE ? OR e.session_id LIKE ?)"
+            )
+            params.extend([like, like, like, like, like])
+        where_sql = " AND ".join(clauses)
+        params.append(safe_limit)
+
         conn = self._get_ro_conn()
         try:
             rows = conn.execute(
-                """
+                f"""
                 SELECT
                     e.id,
                     e.ts_utc,
@@ -634,17 +831,23 @@ class AuditDB:
                     e.args_digest,
                     e.prev_hash,
                     e.row_hash,
+                    s.mode AS session_mode,
+                    s.taint_source AS session_taint_source,
                     p.proposal_id,
                     p.action AS proposal_action,
                     p.rel_path AS proposal_rel_path,
                     p.status AS proposal_status,
+                    p.expires_ts AS proposal_expires_ts,
                     COALESCE(ae.status, p.status, 'NOT_REQUIRED') AS approval_status,
                     ae.resolver AS approval_resolver,
                     ae.ts_utc AS approval_ts,
                     COALESCE(o.execution, 'NOT_EXECUTED') AS execution,
                     o.detail_sanitized AS execution_detail,
+                    o.sha256_before AS sha256_before,
+                    o.sha256_after AS sha256_after,
                     o.ts_utc AS outcome_ts
                 FROM events e
+                LEFT JOIN sessions s ON s.session_id = e.session_id
                 LEFT JOIN proposals p ON p.event_id = e.id
                 LEFT JOIN approval_events ae ON ae.id = (
                     SELECT ae2.id FROM approval_events ae2
@@ -658,11 +861,11 @@ class AuditDB:
                     ORDER BY o2.id DESC
                     LIMIT 1
                 )
-                WHERE e.id > ?
+                WHERE {where_sql}
                 ORDER BY e.id DESC
                 LIMIT ?
                 """,
-                (safe_after_id, safe_limit),
+                tuple(params),
             ).fetchall()
             return [dict(row) for row in rows]
         finally:

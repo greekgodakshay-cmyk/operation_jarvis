@@ -302,13 +302,53 @@ class CapabilityRegistry:
             permission_level=cap.permission_level
         )
 
-        # 1. Policy & Permission Enforcement
-        can_exec, approval_req, reason = policy_engine.evaluate_tool_execution(
-            task_id=task_id,
-            step_number=step_number,
-            tool_call=tool_call,
-            approval_token=approval_token
-        )
+        # 1. Policy & Permission Enforcement (fail closed on missing gateway or exception)
+        try:
+            can_exec, approval_req, reason = policy_engine.evaluate_tool_execution(
+                task_id=task_id,
+                step_number=step_number,
+                tool_call=tool_call,
+                approval_token=approval_token
+            )
+        except Exception as exc:
+            can_exec, approval_req, reason = False, None, f"Policy gateway error (fail closed, POL-21): {exc}"
+
+        # Mirror tool policy decision into shared SQLite AuditDB (non-blocking, preserves hash chain)
+        _audit_event_id = None
+        try:
+            from storage.audit_db import audit_db as _adb
+            _dec = "ALLOW" if can_exec else ("ASK" if approval_req else "DENY")
+            _rule = "POL-01" if can_exec else ("POL-06" if approval_req else "POL-11")
+            if "POL-09" in reason:
+                _rule = "POL-09"
+            elif "POL-23" in reason or "Protected Path" in reason:
+                _rule = "POL-23"
+            elif "POL-21" in reason:
+                _rule = "POL-21"
+            elif "Path Jail" in reason or "Sandbox Boundary" in reason:
+                _rule = "POL-03"
+            elif "Domain Access Denied" in reason:
+                _rule = "POL-10"
+            _tgt = str(
+                sanitized_args.get("path")
+                or sanitized_args.get("file_path")
+                or sanitized_args.get("command")
+                or sanitized_args.get("url")
+                or ""
+            )[:240]
+            _audit_event_id = _adb.record_decision_event(
+                session_id=str(task_id or "orchestrator"),
+                source="trusted_cli",
+                tool=str(name),
+                target_sanitized=_tgt,
+                decision=_dec,
+                rule_id=_rule,
+                reason=str(reason)[:400],
+            )
+            if not can_exec:
+                _adb.record_outcome(_audit_event_id, "NOT_EXECUTED", str(reason)[:400])
+        except Exception:
+            pass
 
         if not can_exec:
             if approval_req:
@@ -377,6 +417,16 @@ class CapabilityRegistry:
                 error=str(e),
                 duration_ms=round(duration_ms, 2)
             )
+        if _audit_event_id is not None:
+            try:
+                from storage.audit_db import audit_db as _adb
+                _adb.record_outcome(
+                    _audit_event_id,
+                    "EXECUTED" if res.success else "FAILED",
+                    (res.error or f"Completed {name} in {res.duration_ms}ms")[:400],
+                )
+            except Exception:
+                pass
 
         # 4. Audit Trail Log: Tool Result
         audit_logger.log_event(

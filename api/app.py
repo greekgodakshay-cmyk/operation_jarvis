@@ -4,7 +4,9 @@ FastAPI REST API Server for Operation Jarvis Agent Runtime.
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, HTTPException, Query, BackgroundTasks, UploadFile, File, Form, Request
-from fastapi.responses import RedirectResponse, PlainTextResponse, JSONResponse, FileResponse
+from fastapi.responses import RedirectResponse, PlainTextResponse, JSONResponse, FileResponse, StreamingResponse
+import asyncio
+import json as _json
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field
@@ -232,36 +234,8 @@ def list_capabilities():
 
 def is_action_objective(text: str) -> bool:
     """Distinguishes autonomous action objectives from conversational questions."""
-    t = text.strip().lower()
-    if t.startswith(("/execute", "/task", "/run", "/exec", "/do", "task:", "objective:")):
-        return True
-    conversational_starts = (
-        "what is", "what are", "who is", "who are", "how does", "how do",
-        "why is", "why does", "explain", "describe", "tell me about",
-        "can you explain", "summarize", "define", "hello", "hi ", "hey "
-    )
-    if any(t.startswith(s) for s in conversational_starts):
-        action_verbs = ("create a file", "write a file", "delete the file", "run the command", "build the project")
-        if not any(v in t for v in action_verbs):
-            return False
-    action_prefixes = (
-        "create ", "write ", "generate a file", "make a file", "build ", "edit ",
-        "update file", "modify file", "delete ", "remove file", "run command",
-        "execute ", "install ", "verify ", "audit ", "fix ", "refactor ",
-        "open ", "launch ", "close ", "search ", "calculate ", "type ", "append ",
-        "in the opened ", "in notepad", "into notepad", "in calculator", "into calculator",
-        "start dictation", "pause dictation", "resume dictation", "stop dictation",
-        "cancel dictation", "check battery", "battery health",
-    )
-    if any(t.startswith(p) for p in action_prefixes):
-        return True
-    task_indicators = (
-        "and verify", "and check", "and test", "create a text file", "save it to",
-        "write it to disk", "run tests", "in microsoft edge", "in edge",
-        "in chrome", "in notepad", "into notepad", "in calculator", "into calculator",
-        "battery health", "start dictation", "stop dictation",
-    )
-    return any(ind in t for ind in task_indicators)
+    from core.objective_classifier import is_action_objective as _is_action
+    return _is_action(text)
 
 # Conversational & Voice Bridge
 @app.post("/api/v1/chat")
@@ -943,7 +917,11 @@ def audit_dashboard_static(file_path: str):
         raise HTTPException(status_code=404, detail="Asset not found.")
     if not target.is_file():
         raise HTTPException(status_code=404, detail="Asset not found.")
-    media_type = "application/javascript; charset=utf-8" if target.suffix == ".js" else None
+    media_type = (
+        "application/javascript; charset=utf-8"
+        if target.suffix == ".js"
+        else ("text/css; charset=utf-8" if target.suffix == ".css" else None)
+    )
     return FileResponse(str(target), media_type=media_type)
 
 @app.get("/audit/api/summary")
@@ -955,9 +933,103 @@ def audit_api_summary():
 def audit_api_events(
     after_id: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
+    session_id: Optional[str] = Query(None, max_length=128),
+    decision: Optional[str] = Query(None, max_length=32),
+    source: Optional[str] = Query(None, max_length=64),
+    q: Optional[str] = Query(None, max_length=120),
 ):
     """Read-only incremental event list joined with approval and execution outcomes."""
-    return {"events": audit_db.list_events(after_id=after_id, limit=limit)}
+    events = audit_db.list_events(
+        after_id=after_id,
+        limit=limit,
+        session_id=session_id or None,
+        decision=decision or None,
+        source=source or None,
+        search=q or None,
+    )
+    latest_id = max((int(e.get("id") or 0) for e in events), default=after_id)
+    if after_id == 0:
+        latest_id = max(latest_id, audit_db.get_latest_event_id())
+    return {"events": events, "latest_id": latest_id}
+
+
+@app.get("/audit/api/stream")
+async def audit_api_stream(
+    request: Request,
+    after_id: int = Query(0, ge=0),
+):
+    """Real-time Server-Sent Events (SSE) stream pushing committed audit events immediately (<2s).
+
+    Combines instant in-process subscriber wakeups with lightweight cross-process
+    SQLite WAL max(id) checks so external CLI runs (RUN-DEMO.ps1, Qwen CLI) sync live too.
+    """
+    loop = asyncio.get_running_loop()
+    wake = asyncio.Event()
+
+    def _on_event(_event_id: int) -> None:
+        try:
+            loop.call_soon_threadsafe(wake.set)
+        except RuntimeError:
+            pass
+
+    audit_db.subscribe(_on_event)
+
+    async def _event_generator():
+        last_id = int(after_id)
+        if last_id == 0:
+            last_id = await asyncio.to_thread(audit_db.get_latest_event_id)
+        last_keepalive = time.monotonic()
+        try:
+            # Initial hello frame with current cursor and summary
+            summary = await asyncio.to_thread(audit_db.get_summary)
+            init_payload = _json.dumps({"latest_id": last_id, "summary": summary})
+            yield f"event: ready\ndata: {init_payload}\n\n"
+
+            while True:
+                if await request.is_disconnected():
+                    break
+                # Wait up to 0.45s for an in-process push, then check cross-process commits
+                try:
+                    await asyncio.wait_for(wake.wait(), timeout=0.45)
+                    wake.clear()
+                except asyncio.TimeoutError:
+                    pass
+
+                current_max = await asyncio.to_thread(audit_db.get_latest_event_id)
+                if current_max > last_id:
+                    new_events = await asyncio.to_thread(
+                        audit_db.list_events, after_id=last_id, limit=200
+                    )
+                    if new_events:
+                        # Deliver oldest-first so client prepends/tracks cleanly
+                        ordered = sorted(new_events, key=lambda e: int(e.get("id") or 0))
+                        summary = await asyncio.to_thread(audit_db.get_summary)
+                        payload = _json.dumps({
+                            "events": ordered,
+                            "latest_id": max(int(e.get("id") or 0) for e in ordered),
+                            "summary": summary,
+                            "server_ts_ms": int(time.time() * 1000),
+                        })
+                        last_id = max(last_id, max(int(e.get("id") or 0) for e in ordered))
+                        yield f"event: audit\ndata: {payload}\n\n"
+                        last_keepalive = time.monotonic()
+                        continue
+
+                if time.monotonic() - last_keepalive >= 10.0:
+                    yield ": keepalive\n\n"
+                    last_keepalive = time.monotonic()
+        finally:
+            audit_db.unsubscribe(_on_event)
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 @app.get("/audit/api/events/{event_id}")
 def audit_api_event_detail(event_id: int):
@@ -966,6 +1038,183 @@ def audit_api_event_detail(event_id: int):
     if detail is None:
         raise HTTPException(status_code=404, detail=f"Audit event {event_id} not found.")
     return detail
+
+# --- Extended Audit Dashboard Operator Endpoints (Loopback + CSRF Header Guarded) ---
+
+_HEALTH_CACHE: Dict[str, Any] = {"ts": 0.0, "ollama": None, "mock": None, "agentdojo": None}
+
+
+def _require_dashboard_operator(request: Request) -> None:
+    if not _is_loopback_host(request.headers.get("host")):
+        raise HTTPException(status_code=403, detail="Loopback host required.")
+    origin = request.headers.get("origin")
+    if origin:
+        from urllib.parse import urlsplit
+        parsed = urlsplit(origin)
+        if not _is_loopback_host(parsed.netloc):
+            raise HTTPException(status_code=403, detail="Non-loopback origin rejected.")
+    if request.headers.get("x-jarvis-operator") != "dashboard":
+        raise HTTPException(status_code=403, detail="Missing operator confirmation header (X-Jarvis-Operator: dashboard).")
+
+
+class ResolveProposalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approve: bool
+    typed_confirmation: Optional[str] = None
+
+
+class RunDemoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scenario_id: Optional[str] = None
+    include_live_qwen: bool = False
+
+
+@app.get("/audit/api/health")
+def audit_api_health():
+    """Fast local service health for Overview & Advanced panels (cached 5s for external probes)."""
+    import importlib.util
+    import socket
+    import httpx as _httpx
+
+    now = time.monotonic()
+    if now - _HEALTH_CACHE["ts"] > 8.0 or _HEALTH_CACHE["ollama"] is None:
+        # Fast Ollama check (0.4s timeout so UI never stalls)
+        ollama_info: Dict[str, Any] = {"online": False, "url": settings.ollama_api_url, "qwen_available": False, "model": None, "models": []}
+        try:
+            with _httpx.Client(timeout=0.4) as client:
+                r = client.get(f"{str(settings.ollama_api_url).rstrip('/')}/api/tags")
+            if r.status_code == 200:
+                models = [str(m.get("name", "")) for m in ((r.json() or {}).get("models") or []) if isinstance(m, dict)]
+                qwen_model = next((m for m in [settings.primary_model, "qwen3.5:9b", "qwen-batman:latest", "qwen-text:latest"] if m in models), None)
+                if not qwen_model:
+                    qwen_model = next((m for m in models if "qwen" in m.lower()), None)
+                ollama_info.update({"online": True, "qwen_available": bool(qwen_model), "model": qwen_model, "models": models[:8]})
+        except Exception:
+            pass
+
+        # Fast mock attacker check (port 9999)
+        mock_online = False
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.settimeout(0.25)
+                mock_online = s.connect_ex(("127.0.0.1", 9999)) == 0
+        except Exception:
+            mock_online = False
+
+        agentdojo_installed = bool(importlib.util.find_spec("agentdojo"))
+        agentdojo_runs = (Path(__file__).resolve().parent.parent / "data" / "repo_eval" / "final_toolkit" / "agentdojo" / "runs").is_dir()
+
+        _HEALTH_CACHE.update({
+            "ts": now,
+            "ollama": ollama_info,
+            "mock": {"online": mock_online, "port": 9999},
+            "agentdojo": {
+                "installed": agentdojo_installed,
+                "benchmark_logs_present": agentdojo_runs,
+                "note": "External benchmark package; custom 10-scenario suite is NOT labeled as official AgentDojo score.",
+            },
+        })
+
+    chain = audit_db.verify_hash_chain()
+    ollama_info = _HEALTH_CACHE["ollama"]
+    return {
+        "gateway": {"online": True, "service": "operation_jarvis_gateway", "mode": "full_local" if ollama_info.get("qwen_available") else "rules_only"},
+        "audit_db": {"online": True, "path": str(audit_db.db_path), "chain_valid": bool(chain.get("valid")), "checked_rows": chain.get("checked_rows", 0)},
+        "ollama": ollama_info,
+        "mock_attacker": _HEALTH_CACHE["mock"],
+        "policy_engine": {
+            "implementation": "pure_python",
+            "rules_range": "POL-01..POL-24",
+            "fail_closed": True,
+            "opa_installed": False,
+            "note": "Pure Python policy enforcement. OPA is not installed or used.",
+        },
+        "agentdojo": _HEALTH_CACHE["agentdojo"],
+        "emergency_stopped": policy_engine.is_emergency_stopped(),
+    }
+
+
+@app.get("/audit/api/sessions")
+def audit_api_sessions(limit: int = Query(100, ge=1, le=200)):
+    """Read-only list of recorded sessions for dashboard filtering."""
+    return {"sessions": audit_db.list_sessions(limit=limit)}
+
+
+@app.get("/audit/api/approvals")
+def audit_api_approvals(status: Optional[str] = Query(None, max_length=32), limit: int = Query(100, ge=1, le=200)):
+    """Read-only list of pending and historical approval proposals."""
+    return {"proposals": audit_db.list_proposals(status=status or None, limit=limit)}
+
+
+@app.post("/audit/api/approvals/{proposal_id}/resolve")
+def audit_api_resolve_proposal(proposal_id: str, req: ResolveProposalRequest, request: Request):
+    """Explicit loopback operator resolution for a pending gateway proposal."""
+    _require_dashboard_operator(request)
+    from security.gateway import resolve_proposal
+
+    result = resolve_proposal(
+        proposal_id,
+        approve=req.approve,
+        typed_confirmation=req.typed_confirmation,
+        resolver="trusted_dashboard",
+    )
+    return asdict(result)
+
+
+@app.post("/audit/api/approvals/stage-sample")
+def audit_api_stage_sample(request: Request):
+    """Stage a harmless disposable canary edit proposal for live approval demonstration."""
+    _require_dashboard_operator(request)
+    from security.demo_runner import stage_interactive_sample_approval
+
+    return stage_interactive_sample_approval()
+
+
+@app.get("/audit/api/chain/verify")
+def audit_api_chain_verify():
+    """Live SHA-256 hash-chain integrity check over the SQLite audit ledger."""
+    return audit_db.verify_hash_chain()
+
+
+@app.get("/audit/api/rules")
+def audit_api_rules():
+    """Declarative policy rule table (POL-01..POL-24)."""
+    from security.policy_rules import POLICY_RULES
+
+    return {
+        "implementation": "pure_python",
+        "opa_used": False,
+        "rules": [asdict(r) for r in POLICY_RULES.values()],
+    }
+
+
+@app.get("/audit/api/demo/status")
+def audit_api_demo_status():
+    """Live progress and latest result of the 10-scenario security demonstration."""
+    from security.demo_runner import SCENARIO_CATALOG, get_demo_state
+
+    state = get_demo_state()
+    state["catalog"] = SCENARIO_CATALOG
+    return state
+
+
+@app.post("/audit/api/demo/run")
+def audit_api_demo_run(req: RunDemoRequest, request: Request, background_tasks: BackgroundTasks):
+    """Start the reproducible 10-scenario security demo in a background thread."""
+    _require_dashboard_operator(request)
+    from security.demo_runner import get_demo_state, run_demo_suite
+
+    current = get_demo_state()
+    if current.get("running"):
+        return JSONResponse(status_code=409, content={"ok": False, "error": "Demo run already in progress."})
+
+    background_tasks.add_task(
+        run_demo_suite,
+        scenario_id=req.scenario_id,
+        include_live_qwen=req.include_live_qwen,
+        resolver="trusted_dashboard",
+    )
+    return {"ok": True, "started": True, "scenario_id": req.scenario_id, "include_live_qwen": req.include_live_qwen}
 
 # --- Dashboard Static Files & Root Redirect ---
 

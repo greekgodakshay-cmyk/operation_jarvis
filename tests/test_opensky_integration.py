@@ -68,8 +68,7 @@ def test_bridge_requires_bearer_token():
     )
     assert resp_models.status_code == 200
     ids = [m["id"] for m in resp_models.json()["data"]]
-    assert "jarvis-qwen3.5:9b" in ids
-    assert "jarvis-bonsai-2-27b" in ids
+    assert ids == ["qwen-text:latest"]
 
 
 def test_mcp_opensky_status_requires_its_own_token(monkeypatch):
@@ -141,3 +140,38 @@ def test_capability_registry_opensky_gating():
 
     with pytest.raises(ApprovalRequiredError):
         capability_registry.execute_tool("opensky_launch", {}, task_id="test_os", step_number=2, approval_token=None)
+
+
+def test_managed_intent_is_authenticated_and_never_retries_cloud(monkeypatch):
+    from core.llm_client import llm_client, opensky_local_request
+    from core.intent_router import intent_router
+
+    calls = []
+    def unavailable(messages, model, *args, **kwargs):
+        calls.append(model)
+        raise RuntimeError("local fixture offline")
+
+    def nested_request(*args, **kwargs):
+        assert opensky_local_request.get()
+        return llm_client.chat([], model="cloud/provider", allow_cloud=True)
+
+    monkeypatch.setattr(llm_client, "_chat_ollama", unavailable)
+    monkeypatch.setattr(intent_router, "route_and_execute", nested_request)
+    url = "/api/v1/opensky/intent"
+    body = {"message": "Synthetic offline test"}
+    assert client.post(url, json=body).status_code == 401
+    headers = {"Authorization": f"Bearer {get_or_create_bridge_token()}"}
+    assert remote_client.post(url, json=body, headers=headers).status_code == 403
+    assert client.post(url, json=body, headers=headers).status_code == 502
+    assert calls == ["qwen-text:latest"]
+    assert not opensky_local_request.get()
+
+
+def test_managed_spoken_dictation_does_not_dispatch_commands(monkeypatch):
+    from core.voice_session import voice_session
+    monkeypatch.setattr(voice_session, "_dictation_active", True)
+    monkeypatch.setattr(voice_session, "dictate_transcript", lambda text: {"ok": True, "inserted": True})
+    result = client.post("/api/v1/opensky/intent",
+                         json={"message": "open calculator", "spoken": True},
+                         headers={"Authorization": f"Bearer {get_or_create_bridge_token()}"})
+    assert result.json()["intent"] == "DICTATION"

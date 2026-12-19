@@ -257,8 +257,19 @@ def mcp_execute_desktop_task(req: McpDesktopTaskRequest, request: Request, autho
     if review_mode != "all":
         raise HTTPException(status_code=403, detail=f"OpenSky reviewMode must be 'all' (found '{review_mode}').")
 
-    # Reject raw shell/destructive tasks via MCP
-    if any(tok in req.instruction.lower() for tok in ("powershell", "cmd.exe", "reg add", "del /", "rm -rf", "format ")):
+    # Reject raw shell/destructive tasks via MCP (fail closed)
+    try:
+        from core.objective_classifier import detect_destructive_objective
+        is_destr, destr_reason = detect_destructive_objective(req.instruction)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Safety classifier unavailable (fail closed): {exc}")
+    if is_destr:
+        _audit("jarvis_desktop_task_denied", {"instruction": req.instruction[:120], "reason": destr_reason})
+        raise HTTPException(status_code=403, detail=destr_reason or "Destructive task blocked via MCP.")
+    if any(tok in req.instruction.lower() for tok in (
+        "powershell", "cmd.exe", "reg add", "del /", "rm -rf", "rm -r", "format ",
+        "format-volume", "remove-item", "rmdir", "rd /s", "shutil.rmtree", "unlink",
+    )):
         raise HTTPException(status_code=403, detail="Raw shell/destructive instructions are forbidden via Antigravity MCP.")
 
     _audit("jarvis_execute_desktop_task", {"instruction": req.instruction[:120]})

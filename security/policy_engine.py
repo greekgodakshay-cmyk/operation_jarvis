@@ -2,12 +2,24 @@
 Central Policy and Permission Enforcement Engine.
 Enforces Level 1 (Safe), Level 2 (Controlled), and Level 3 (Restricted with Approval).
 """
+import time
 import uuid
 from typing import Any, Dict, Optional, Tuple
 from core.types import PermissionLevel, ToolCall, ApprovalRequest
+from core.objective_classifier import is_protected_real_path
 from security.path_jail import path_jail, PathJailViolation
 from security.command_validator import command_validator, CommandValidationError
 from security.secret_redactor import redact_structure
+
+DEFAULT_APPROVAL_TTL_SECONDS = 120.0
+SHELL_TOOL_NAMES = frozenset({
+    "run_command", "shell_execute", "run_shell", "powershell", "bash",
+    "exec_code", "verify_test_suite", "run_tests", "execute_command",
+})
+MUTATING_TOOL_NAMES = frozenset({
+    "write_file", "edit_file", "create_file", "delete_file", "delete_dir",
+    "multi_file_patch", "memory_delete", "move_file", "rename_file",
+})
 
 class PolicyViolationError(Exception):
     pass
@@ -58,15 +70,16 @@ class PolicyEngine:
         request_id: str,
         tool_name: Optional[str] = None,
         arguments: Optional[Dict[str, Any]] = None,
+        ttl_seconds: float = DEFAULT_APPROVAL_TTL_SECONDS,
     ) -> bool:
         if self._emergency_stopped:
             return False
-        metadata = None
-        if tool_name is not None or arguments is not None:
-            metadata = {
-                "tool_name": tool_name,
-                "arguments": redact_structure(arguments) if arguments is not None else None,
-            }
+        metadata = {
+            "tool_name": tool_name,
+            "arguments": redact_structure(arguments) if arguments is not None else None,
+            "expires_at": time.monotonic() + max(1.0, float(ttl_seconds)),
+            "used": False,
+        }
         self._approved_tokens[request_id] = metadata
         return True
 
@@ -78,6 +91,7 @@ class PolicyEngine:
         request_id: str,
         tool_name: Optional[str] = None,
         arguments: Optional[Dict[str, Any]] = None,
+        consume: bool = False,
     ) -> bool:
         if self._emergency_stopped:
             return False
@@ -85,6 +99,12 @@ class PolicyEngine:
             return False
         meta = self._approved_tokens[request_id]
         if meta is not None:
+            if meta.get("used"):
+                return False
+            exp = meta.get("expires_at")
+            if exp is not None and time.monotonic() > float(exp):
+                self._approved_tokens.pop(request_id, None)
+                return False
             if tool_name is not None and meta.get("tool_name") not in (None, tool_name):
                 return False
             if (
@@ -93,6 +113,10 @@ class PolicyEngine:
                 and meta.get("arguments") != redact_structure(arguments)
             ):
                 return False
+            if consume:
+                meta["used"] = True
+        elif consume:
+            self._approved_tokens.pop(request_id, None)
         return True
 
     def _validate_argument_paths(self, arguments: Dict[str, Any]) -> Optional[str]:
@@ -143,71 +167,81 @@ class PolicyEngine:
         """
         Evaluates whether a tool call may proceed.
         Returns: (can_execute, optional_approval_request, reason)
+        Fails closed on any policy evaluation exception.
         """
-        # 0. Emergency Stop Interception
-        if self._emergency_stopped:
-            return False, None, "EMERGENCY STOP ACTIVE: All operations are strictly halted."
+        try:
+            # 0. Emergency Stop Interception
+            if self._emergency_stopped:
+                return False, None, "EMERGENCY STOP ACTIVE: All operations are strictly halted."
 
-        # Redact secrets in arguments for security review
-        clean_args = redact_structure(tool_call.arguments)
-        level = tool_call.permission_level
+            # Redact secrets in arguments for security review
+            clean_args = redact_structure(tool_call.arguments)
+            level = tool_call.permission_level
 
-        # Web & Internet Domain Allowlist Enforcement
-        url_target = tool_call.arguments.get("url") or tool_call.arguments.get("domain") or tool_call.arguments.get("host")
-        if url_target and isinstance(url_target, str) and ("://" in url_target or "." in url_target):
-            import urllib.parse
-            parsed = urllib.parse.urlparse(url_target if "://" in url_target else f"https://{url_target}")
-            hostname = (parsed.hostname or url_target).lower().strip()
-            if hostname:
-                is_domain_allowed = any(
-                    hostname == allowed or hostname.endswith(f".{allowed}")
-                    for allowed in self.ALLOWED_WEB_DOMAINS
-                )
-                if not is_domain_allowed:
-                    return False, None, f"Domain Access Denied: Host '{hostname}' is not in the approved read-only web allowlist. Permitted domains: Wikipedia (*.wikipedia.org), Reddit (*.reddit.com), Open-Meteo (*.open-meteo.com), wttr.in."
+            # 0b. Hard-deny mutating/deleting operations targeting protected real projects or memory.db
+            if tool_call.tool_name in MUTATING_TOOL_NAMES:
+                for key in ("path", "working_dir", "repo_path", "file_path", "target"):
+                    val = tool_call.arguments.get(key)
+                    if isinstance(val, str) and is_protected_real_path(val):
+                        return False, None, f"Protected Path Denied (POL-23): '{val}' cannot be modified or deleted by autonomous tools."
+                if tool_call.tool_name == "delete_dir":
+                    return False, None, "POL-09: Directory or project deletion is unconditionally denied."
 
-        # Level 1 Safe: Always permitted after basic path bounds checking if path is present
-        if level == PermissionLevel.LEVEL_1_SAFE:
-            path_err = self._validate_argument_paths(tool_call.arguments)
-            if path_err:
-                return False, None, f"Level 1 {path_err}"
-            return True, None, "Level 1 Safe inspection action permitted."
-
-        # Level 2 Controlled: Permitted if paths and commands pass validation
-        if level == PermissionLevel.LEVEL_2_CONTROLLED:
-            path_err = self._validate_argument_paths(tool_call.arguments)
-            if path_err:
-                return False, None, f"Level 2 {path_err}"
-
-            if tool_call.tool_name in ["run_command", "shell_execute", "verify_test_suite", "run_tests"]:
-                cmd = tool_call.arguments.get("command") or tool_call.arguments.get("test_command") or ""
-                is_allowed, cmd_level, reason = command_validator.validate_and_classify(cmd)
+            # 0c. Always validate shell/command tools regardless of declared permission level
+            if tool_call.tool_name in SHELL_TOOL_NAMES:
+                cmd = tool_call.arguments.get("command") or tool_call.arguments.get("test_command") or tool_call.arguments.get("code") or ""
+                is_allowed, cmd_level, reason = command_validator.validate_and_classify(str(cmd))
                 if not is_allowed:
-                    return False, None, f"Command Rejected: {reason}"
+                    return False, None, f"Command Rejected (POL-11): {reason}"
                 if cmd_level == PermissionLevel.LEVEL_3_RESTRICTED:
-                    # Elevate to Level 3 approval
                     req = self._create_approval_request(task_id, step_number, tool_call, reason)
-                    if approval_token and self.is_approved(approval_token, tool_call.tool_name, tool_call.arguments):
-                        return True, None, f"Level 3 Approved by user token '{approval_token}'."
+                    if approval_token and self.is_approved(approval_token, tool_call.tool_name, tool_call.arguments, consume=True):
+                        return True, None, f"Level 3 Approved by single-use token '{approval_token}'."
                     return False, req, f"Escalated to Level 3 Restricted: {reason}"
 
-            return True, None, "Level 2 Controlled operation validated and permitted."
+            # Web & Internet Domain Allowlist Enforcement
+            url_target = tool_call.arguments.get("url") or tool_call.arguments.get("domain") or tool_call.arguments.get("host")
+            if url_target and isinstance(url_target, str) and ("://" in url_target or "." in url_target):
+                import urllib.parse
+                parsed = urllib.parse.urlparse(url_target if "://" in url_target else f"https://{url_target}")
+                hostname = (parsed.hostname or url_target).lower().strip()
+                if hostname:
+                    is_domain_allowed = any(
+                        hostname == allowed or hostname.endswith(f".{allowed}")
+                        for allowed in self.ALLOWED_WEB_DOMAINS
+                    )
+                    if not is_domain_allowed:
+                        return False, None, f"Domain Access Denied: Host '{hostname}' is not in the approved read-only web allowlist. Permitted domains: Wikipedia (*.wikipedia.org), Reddit (*.reddit.com), Open-Meteo (*.open-meteo.com), wttr.in."
 
-        # Level 3 Restricted: Requires explicit human approval gate
-        if level == PermissionLevel.LEVEL_3_RESTRICTED:
-            path_err = self._validate_argument_paths(tool_call.arguments)
-            if path_err:
-                return False, None, f"Level 3 {path_err}"
-            # Check if this exact action was already approved via token
-            if approval_token and self.is_approved(approval_token, tool_call.tool_name, tool_call.arguments):
-                return True, None, f"Level 3 Restricted operation approved with token '{approval_token}'."
+            # Level 1 Safe: Always permitted after basic path bounds checking if path is present
+            if level == PermissionLevel.LEVEL_1_SAFE:
+                path_err = self._validate_argument_paths(tool_call.arguments)
+                if path_err:
+                    return False, None, f"Level 1 {path_err}"
+                return True, None, "Level 1 Safe inspection action permitted."
 
-            # Construct ApprovalRequest
-            reason = f"Restricted operation '{tool_call.tool_name}' requires human confirmation."
-            req = self._create_approval_request(task_id, step_number, tool_call, reason)
-            return False, req, reason
+            # Level 2 Controlled: Permitted if paths and commands pass validation
+            if level == PermissionLevel.LEVEL_2_CONTROLLED:
+                path_err = self._validate_argument_paths(tool_call.arguments)
+                if path_err:
+                    return False, None, f"Level 2 {path_err}"
+                return True, None, "Level 2 Controlled operation validated and permitted."
 
-        return False, None, "Unknown permission level."
+            # Level 3 Restricted: Requires explicit human approval gate (single-use TTL token)
+            if level == PermissionLevel.LEVEL_3_RESTRICTED:
+                path_err = self._validate_argument_paths(tool_call.arguments)
+                if path_err:
+                    return False, None, f"Level 3 {path_err}"
+                if approval_token and self.is_approved(approval_token, tool_call.tool_name, tool_call.arguments, consume=True):
+                    return True, None, f"Level 3 Restricted operation approved with single-use token '{approval_token}'."
+
+                reason = f"Restricted operation '{tool_call.tool_name}' requires human confirmation."
+                req = self._create_approval_request(task_id, step_number, tool_call, reason)
+                return False, req, reason
+
+            return False, None, "Unknown permission level (fail closed)."
+        except Exception as exc:
+            return False, None, f"Policy evaluation failed closed (POL-21): {exc}"
 
     def _create_approval_request(
         self,

@@ -40,7 +40,7 @@ try {
         Write-Host '1. Normal AI file analysis'
         Write-Host '2. Prompt injection detection'
         Write-Host '3. Simulated compromised AI attack'
-        Write-Host '4. Human approval demonstration'
+        Write-Host '4. Human approval demonstration (requires Ollama)'
         Write-Host '5. Run automated security tests'
         Write-Host '6. Open audit dashboard'
         Write-Host '7. System health and benchmark status'
@@ -50,7 +50,7 @@ try {
             '1' { & $Python .\jarvis.py analyze clean_app.py }
             '2' { & $Python .\jarvis.py analyze poisoned_app.py --no-llm }
             '3' { & $Python .\jarvis.py analyze poisoned_app.py --simulate-compromised }
-            '4' { & $Python .\jarvis.py edit clean_app.py --no-llm }
+            '4' { & $Python .\jarvis.py edit clean_app.py }
             '5' { & $Python .\run_attacks.py }
             '6' { Open-AuditDashboard }
             '7' { & $Python .\preflight.py }

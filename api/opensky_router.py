@@ -3,16 +3,20 @@ FastAPI Router for JARVIS <-> OpenSky Localhost Bridge.
 Strictly restricted to loopback clients (127.0.0.1 / ::1) with Bearer auth
 and proxy-header rejection so Tailscale / external networks cannot reach it.
 """
+import asyncio
 import os
+import threading
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from core.opensky_bridge import (
     OPENSKY_EXE,
+    OPENSKY_MODEL,
     OPENSKY_USER_DATA,
     BridgeSecurityError,
     BridgeValidationError,
@@ -60,10 +64,62 @@ def opensky_list_models(request: Request, authorization: Optional[str] = Header(
     return {
         "object": "list",
         "data": [
-            {"id": "jarvis-qwen3.5:9b", "object": "model", "owned_by": "operation-jarvis"},
-            {"id": "jarvis-bonsai-2-27b", "object": "model", "owned_by": "operation-jarvis"},
+            {"id": OPENSKY_MODEL, "object": "model", "owned_by": "operation-jarvis"},
         ],
     }
+
+
+class OpenSkyIntent(BaseModel):
+    message: str
+    spoken: bool = False
+
+
+@opensky_router.post("/intent")
+async def opensky_intent(req: OpenSkyIntent, request: Request, authorization: Optional[str] = Header(default=None)):
+    _assert_authorized(request, authorization)
+    if not req.message.strip() or len(req.message) > 12000:
+        raise HTTPException(status_code=400, detail="Invalid command length.")
+    cancelled = threading.Event()
+    work = asyncio.create_task(run_in_threadpool(_execute_opensky_intent, req, cancelled))
+    try:
+        while not work.done():
+            await asyncio.wait({work}, timeout=0.2)
+            if not work.done() and await request.is_disconnected():
+                cancelled.set()
+        return await work
+    finally:
+        cancelled.set()
+
+
+def _execute_opensky_intent(req: OpenSkyIntent, cancelled: threading.Event):
+    from core.intent_router import intent_router
+    from core.llm_client import opensky_local_request
+    scope = opensky_local_request.set(cancelled)
+    try:
+        from core.voice_profiles import voice_manager
+        from core.voice_session import voice_session
+        if policy_engine.is_emergency_stopped():
+            return {"ok": False, "task_state": "Cancelled", "reply": "Emergency stop is active."}
+        if cancelled.is_set():
+            return {"ok": False, "task_state": "Cancelled", "reply": "Cancelled."}
+        command = req.message.strip().lower().rstrip(".!?")
+        if req.spoken and voice_session.dictation_active and command not in (
+            "pause dictation", "resume dictation", "stop dictation", "cancel dictation", "end dictation"
+        ):
+            insertion = voice_session.dictate_transcript(req.message)
+            return {"ok": insertion["ok"], "intent": "DICTATION",
+                    "reply": "Inserted." if insertion.get("inserted") else "No insertion."}
+        if command in ("mute voice", "unmute voice"):
+            result = voice_manager.set_voice_enabled(command == "unmute voice")
+            return {"ok": result["ok"], "intent": "VOICE_SETTINGS", "reply": result["message"]}
+        result = intent_router.route_and_execute(req.message, allow_desktop_observation=False, model_override=OPENSKY_MODEL)
+        if req.spoken and not cancelled.is_set() and result.get("reply") and voice_manager.is_voice_enabled():
+            voice_manager.speak(result["reply"][:400], model_id=OPENSKY_MODEL, async_play=True)
+        return {key: result[key] for key in ("ok", "intent", "task_state", "reply", "model") if key in result}
+    except Exception:
+        raise HTTPException(status_code=502, detail="Local JARVIS request failed. Check its status before retrying.")
+    finally:
+        opensky_local_request.reset(scope)
 
 
 @opensky_router.post("/v1/chat/completions")
@@ -81,7 +137,7 @@ async def opensky_chat_completions(
         raise HTTPException(status_code=400, detail="Request body must be a JSON object.")
 
     try:
-        return opensky_bridge.handle_chat_completions(body)
+        return await run_in_threadpool(opensky_bridge.handle_chat_completions, body)
     except BridgeSecurityError as se:
         audit_logger.log_event(
             task_id="opensky_bridge",
@@ -120,7 +176,7 @@ def opensky_update_config(
     if cfg.use_memory_context is not None:
         updates["use_memory_context"] = cfg.use_memory_context
     if cfg.default_model is not None:
-        if cfg.default_model not in ("jarvis-qwen3.5:9b", "jarvis-bonsai-2-27b"):
+        if cfg.default_model != OPENSKY_MODEL:
             raise HTTPException(status_code=400, detail="Unsupported default_model.")
         updates["default_model"] = cfg.default_model
     return {"ok": True, "config": opensky_bridge.save_config(updates)}

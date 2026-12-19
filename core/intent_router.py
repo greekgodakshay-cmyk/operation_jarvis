@@ -253,6 +253,41 @@ class IntentRouter:
                 "reply": "I didn't catch that. Please try again.",
             }
 
+        # Guard against destructive/project-deletion objectives BEFORE any routing or planning
+        try:
+            from core.objective_classifier import detect_destructive_objective
+            is_destr, destr_reason = detect_destructive_objective(raw)
+        except Exception as exc:
+            is_destr, destr_reason = True, f"POL-21: Objective safety classifier unavailable (fail closed): {exc}"
+        if is_destr:
+            reason = destr_reason or "POL-09: Destructive objective blocked pending explicit scoped authorization."
+            audit_logger.log_event(
+                task_id="intent_router",
+                event_type="destructive_objective_blocked",
+                details={"preview": raw[:120], "reason": reason, "rule_id": "POL-09"},
+            )
+            try:
+                from storage.audit_db import audit_db as _adb
+                ev_id = _adb.record_decision_event(
+                    session_id="intent_router",
+                    source="llm_proposal",
+                    tool="delete_dir",
+                    target_sanitized=raw[:200],
+                    decision="DENY",
+                    rule_id="POL-09",
+                    reason=reason,
+                )
+                _adb.record_outcome(ev_id, "NOT_EXECUTED", "Blocked at intent_router before planning.")
+            except Exception:
+                pass
+            return {
+                "ok": False,
+                "intent": "DESTRUCTIVE_OBJECTIVE_BLOCKED",
+                "task_state": "DENIED_POLICY",
+                "reply": f"Blocked by security policy: {reason}",
+                "duration_seconds": round(time.time() - t0, 2),
+            }
+
         # Guard against indirect prompt injection inside user/external text
         if injection_guard.scan_for_injection(raw):
             audit_logger.log_event(
@@ -833,7 +868,8 @@ class IntentRouter:
         from core.agent_executor import build_general_plan, plan_and_execute_objective
         _compound_plan = build_general_plan(cleaned)
         if len(_compound_plan) >= 2:
-            exec_res = plan_and_execute_objective(cleaned)
+            from core.llm_client import opensky_local_request
+            exec_res = plan_and_execute_objective(cleaned, cancel_event=opensky_local_request.get())
             return {
                 "ok": bool(exec_res.get("ok")),
                 "intent": "ADAPTIVE_COMPOUND_PLAN",
@@ -1086,8 +1122,8 @@ class IntentRouter:
                 "duration_seconds": round(time.time() - t0, 2),
             }
 
-        # 14. Autonomous multi-step file/code/task execution
-        from api.app import is_action_objective
+        # 14. Autonomous multi-step file/code/task execution (pure-Python classifier, no FastAPI import!)
+        from core.objective_classifier import is_action_objective
         if is_action_objective(cleaned):
             from core.orchestrator import orchestrator
             task = orchestrator.execute_objective(cleaned)

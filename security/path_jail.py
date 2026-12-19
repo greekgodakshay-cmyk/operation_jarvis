@@ -32,7 +32,8 @@ class PathJail:
                 or low.endswith(".env")
                 or low.endswith(".key")
                 or low.endswith(".pem")
-                or low in {".ssh", ".aws", ".gnupg", ".npmrc", ".jarvis_backup", ".trash"}
+                or low in {".ssh", ".aws", ".gnupg", ".npmrc", ".jarvis_backup", ".trash", "07_memory_index"}
+                or low in {"memory.db", "memory.db-wal", "memory.db-shm"}
                 or low.startswith("id_rsa")
             ):
                 return part
