@@ -39,7 +39,7 @@ Files containing active authentication secrets or tokens.
 
 | Exact Path | Classification | Reason | Recommended Action | Human Approval Required |
 | :--- | :--- | :--- | :--- | :--- |
-| `data/mobile_auth.json` | PRIVATE CORE | Contains plaintext mobile pairing key: `"jarvis-victus-mobile-2026"` | Keep strictly private. If ever leaked, immediately rotate pairing key in mobile app. | Yes |
+| `data/mobile_auth.json` | PRIVATE CORE | Previously documented a mobile pairing credential; value redacted. Treat any published credential as exposed. | Keep strictly private. If ever leaked, immediately rotate pairing key in mobile app. | Yes |
 | `data/active_model.json` | PRIVATE CORE | Runtime model selection state and local flags | Local runtime state. Do not commit. | No |
 | `data/voice_profile.json` | PRIVATE CORE | User voice synthesizer configurations and speaker IDs | Retain locally. | No |
 
