@@ -25,4 +25,4 @@ Never include credentials, tokens, private database records, personal memory or 
 
 Keep changes small and explain what they fix. Run the relevant demo checks if your environment is ready and report the exact results, including skipped checks. If you cannot run them, state that clearly. Avoid introducing dependencies on absolute workstation paths, personal files or credentials.
 
-A repository-wide open-source license has not yet been established. Public visibility by itself does not grant redistribution rights. Check licensing with the maintainer before submitting or redistributing code; documentation feedback and issue reports are welcome.
+Selected original runtime modules are covered by the scoped [Apache 2.0 license](LICENSE). Check the exact scope before proposing or redistributing code; contributions must be yours to submit under the applicable terms. The independently licensed commercial skill and third-party components retain their own terms. Documentation feedback and issue reports are welcome.
