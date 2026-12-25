@@ -42,7 +42,11 @@ If setup is blocked, report the missing prerequisite rather than bypassing the c
 - [Security reporting](SECURITY.md): responsible reporting for vulnerabilities.
 - [Repository issues](https://github.com/greekgodakshay-cmyk/operation_jarvis/issues): report a specific bug or improvement.
 
-Priority work includes a portable setup procedure, a reproducible dependency manifest, clean-machine testing and explicit licensing. A public repository-wide open-source license has not yet been established; check permissions before redistribution.
+Priority work includes a portable setup procedure, a reproducible dependency manifest and clean-machine testing.
+
+### Licensing
+
+Selected original runtime modules are available under [Apache 2.0 (explicit scope)](LICENSE). The separate [public distribution](operation-jarvis-public/README.md) retains its existing licensing, and the commercial [Agent Memory Engineering skill](agent-memory-engineering/LICENSE) remains separately licensed. Other files are outside the new grant; third-party components retain their upstream terms. Check the exact file list before redistribution.
 
 ---
 
