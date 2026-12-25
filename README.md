@@ -19,6 +19,18 @@ Experimental and Windows-first. The full desktop assistant is still being develo
 
 A recorded [custom security-suite run](reports/attack_results_20261217_142906.json) from 17 December 2026 reports **25 passed, 0 failed and 1 skipped** out of 26 checks. The skipped check required Windows symlink privileges. This is a historical result for the custom suite, not a fresh test of the latest revision or an official AgentDojo benchmark result.
 
+### Try a standalone example (Python 3.9+ with SQLite FTS5)
+
+The [memory quickstart](operation-jarvis-public/examples/quickstart_memory_agent.py) is an existing Apache-licensed reference implementation and is the simplest way to explore a JARVIS concept without Ollama, a GPU or additional Python packages.
+
+From a clone of the repository, run:
+
+```shell
+python operation-jarvis-public/examples/quickstart_memory_agent.py
+```
+
+The script uses an in-memory database, records sample decisions, supersedes an older decision, and assembles context from active matching records. A fresh run on 25 December 2026 completed successfully in a Python environment with FTS5; this verifies the standalone example, not the full runtime.
+
 ### Try the security demo
 
 Review the [threat model](docs/THREAT_MODEL.md) before execution. Use a disposable Windows environment and synthetic data. With Git and Python installed, clone the repository into a directory of your choice:
