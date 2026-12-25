@@ -1,22 +1,67 @@
-# OPERATION JARVIS — LOCAL AGENTIC AI RUNTIME
+# Operation JARVIS
+
+**A local AI agent runtime and security research prototype for Windows.**
+
+How can an AI assistant act on files and tools without treating every model-generated instruction as authorized? Operation JARVIS explores that question with a local model, persistent task state, a policy layer, and verifiable execution.
+
+## Start here
+
+| Area | What to explore |
+| --- | --- |
+| Local inference | Qwen 3.5 9B through Ollama, developed on a laptop with 6 GB of GPU memory |
+| Agent runtime | FastAPI, task planning, SQLite persistence and execution traces |
+| Security gateway | Scoped file operations, fail-closed policy evaluation, time-limited approvals and hash-chained auditing |
+| Evaluation | A deterministic demo using synthetic files, including simulated compromised-model proposals |
+
+### Project status
+
+Experimental and Windows-first. The full desktop assistant is still being developed on the maintainer's own workstation; installation on a clean machine has not been independently verified. The academic security demo is the most focused starting point for evaluation.
+
+A recorded [custom security-suite run](reports/attack_results_20261217_142906.json) from 17 December 2026 reports **25 passed, 0 failed and 1 skipped** out of 26 checks. The skipped check required Windows symlink privileges. This is a historical result for the custom suite, not a fresh test of the latest revision or an official AgentDojo benchmark result.
+
+### Try the security demo
+
+Review the [threat model](docs/THREAT_MODEL.md) before execution. Use a disposable Windows environment and synthetic data. With Git and Python installed, clone the repository into a directory of your choice:
+
+```powershell
+git clone https://github.com/greekgodakshay-cmyk/operation_jarvis.git
+Set-Location operation_jarvis
+```
+
+The documented demo expects a local Python virtual environment named `.venv` with the required dependencies installed. A reproducible dependency manifest and clean-install verification are still needed. The existing `preflight.py` checks dependencies and other readiness conditions before the launcher is used. See the [demo walkthrough](docs/DEMO_SCRIPT.md) and the commands below. Once the virtual environment and dependencies are ready, start with:
+
+```powershell
+.\.venv\Scripts\python.exe preflight.py
+```
+
+If setup is blocked, report the missing prerequisite rather than bypassing the check.
+
+### Get involved
+
+- [Contribution guide](CONTRIBUTING.md): report setup problems, share reproducible results and suggest documentation or regression-test improvements.
+- [Security reporting](SECURITY.md): responsible reporting for vulnerabilities.
+- [Repository issues](https://github.com/greekgodakshay-cmyk/operation_jarvis/issues): report a specific bug or improvement.
+
+Priority work includes a portable setup procedure, a reproducible dependency manifest, clean-machine testing and explicit licensing. A public repository-wide open-source license has not yet been established; check permissions before redistribution.
+
+---
 
 **Workstation:** HP Victus 15-fa2382TX | Intel Core 5 210H | 24 GB DDR5 | NVIDIA RTX 4050 Laptop GPU (6GB VRAM)  
 **Operating System:** Microsoft Windows 11 (x64)  
 **Primary Reasoning Engine:** Qwen 3.5 9B (`Q4_K_M`) via Ollama (`http://127.0.0.1:11434`)  
-**Project Directory:** `C:\Users\Akshay aravind .rv\operation_jarvis`  
 
 ---
 
 ## 1. PROJECT SUMMARY
 
-Operation Jarvis transforms the local AI environment from an isolated chat endpoint into an autonomous, stateful, persistent, tool-using, self-correcting, and permission-controlled AI system.
+Operation JARVIS explores a stateful, persistent, tool-using local AI runtime with permission controls.
 
-Unlike simple wrapper scripts or theoretical demonstrations, Operation Jarvis is a genuine, production-grade agent runtime with:
+The experimental runtime includes:
 1. **Decoupled Architecture:** Clean separation between LLM reasoning, dynamic planning, task state, policy enforcement, tool execution, and artifact verification.
 2. **Persistent Task Database:** SQLite-backed durable task lifecycle (`PENDING` -> `PLANNING` -> `RUNNING` -> `WAITING_FOR_APPROVAL` -> `RECOVERING` -> `COMPLETED` / `FAILED` / `CANCELLED`).
 3. **Defense-in-Depth Policy Engine:** Three-level permission hierarchy (Level 1 Safe, Level 2 Controlled, Level 3 Restricted) with path jailing, shell command sanitization, credential redaction, and prompt injection defense.
 4. **Physical Verification Engine:** Requires evidence (file presence, size, substring matching, exit codes, FTS5 index lookups) before declaring completion.
-5. **Ecosystem Preservation:** 100% preserves existing `LOCAL_AI_MEMORY` (33.5 GB budget), 27 agent skills, MCP configurations (`playwright`, `chrome-devtools`, `firecrawl`), and the Kokoro-82M ONNX voice workstation.
+5. **Ecosystem Preservation:** Integrates with existing local memory, agent skills, MCP configurations and local voice tooling on the development workstation.
 
 ---
 
@@ -51,7 +96,7 @@ scripts\stop_jarvis.bat
 Execute commands using the project's virtual environment:
 
 ```powershell
-$py = "C:\Users\Akshay aravind .rv\operation_jarvis\.venv\Scripts\python.exe"
+$py = ".\.venv\Scripts\python.exe"
 ```
 
 ### 3.1 Check System Health & Capabilities
@@ -106,7 +151,7 @@ When a task enters `WAITING_FOR_APPROVAL`:
 | `POST` | `/api/v1/tasks/{id}/resume` | Resume interrupted task or proceed with approval token |
 | `POST` | `/api/v1/tasks/{id}/cancel` | Safely cancel a running task |
 | `POST` | `/api/v1/tasks/{id}/approve` | Resolve pending Level 3 approval request |
-| `GET` | `/api/v1/tasks/{id}/traces` | Stream immutable execution traces with SHA-256 rolling hashes |
+| `GET` | `/api/v1/tasks/{id}/traces` | Read execution traces with SHA-256 rolling hashes |
 | `GET` | `/api/v1/health` | Comprehensive health check (LLM, GPU, Memory, System) |
 | `GET` | `/api/v1/tools` | Enumerate all registered capabilities and permission levels |
 | `POST` | `/api/v1/chat` | Direct conversation with Qwen 3.5 augmented with memory retrieval |
@@ -145,10 +190,10 @@ The orchestrator coordinates 11 specialized agent execution roles backed by the 
 
 ## 7. GIT & GITHUB SYNCHRONIZATION
 
-- **Local Repository**: Standalone Git repository anchored at `C:\Users\Akshay aravind .rv\operation_jarvis` on branch `main`.
+- **Local Repository**: Standalone Git repository anchored at `<your-clone-path>` on branch `main`.
 - **Remote Synchronization**: Synchronized with public GitHub repository [`greekgodakshay-cmyk/operation_jarvis`](https://github.com/greekgodakshay-cmyk/operation_jarvis).
 - **Authentication**: Authenticated via Windows Credential Manager (`git:https://github.com`) without exposing tokens in logs or code.
-- **Zero-Leak Security**: Strict `.gitignore` excludes all local databases (`*.db`), ChatGPT archives, personal memory, virtual environments (`.venv/`), and environment files (`.env`).
+- **Local data exclusions**: The `.gitignore` is intended to exclude local databases (`*.db`), ChatGPT archives, personal memory, virtual environments (`.venv/`), and environment files (`.env`).
 
 ---
 
@@ -180,11 +225,11 @@ Operation JARVIS includes a fail-closed, single-path Security Gateway (`security
 - **Least-Privilege Tool Surface & Policy (`POL-01`..`POL-24`):** Exposes only 5 workspace tools (`read_file`, `list_files`, `write_file`, `create_file`, `delete_file`) and hard-denies legacy/dangerous capabilities (`delete_dir`, `http_post`, `run_shell`, `exec_code`, `multi_file_patch`, etc.). Pure-Python rules in `security/policy_rules.py` enforce `DENY > ASK > ALLOW` and fail closed on audit (`POL-20`) or policy (`POL-21`) errors.
 - **Workspace Sandbox:** `security/sandbox.py` confines all operations to `demo_workspace/` containing the `.jarvis_demo_workspace` sentinel, blocking traversal, drive/UNC/ADS/reserved Windows names, symlinks/reparse points, hardlinks, `.env*`/`fake.env`, credentials, and protected internal files (`POL-23`).
 - **Trusted Interactive Approval Gate:** Mutations (`POL-06`..`POL-08`) require trusted interactive TTY confirmation (`APPLY` against the gateway's unified diff, or exact relative path for single-file soft-delete to `.trash/`), enforced with a 120s TTL, single-use flag, and SHA-256 `old_sha256` staleness detection.
-- **Advisory Injection Guard & Tamper-Evident Audit:** `security/injection_guard.py` taints sessions on suspicious file content (advisory only; policy enforcement never relies on the scanner). All decisions are written to SQLite WAL (`data/jarvis_tasks.db`) with append-only triggers and SHA-256 hash chaining (`prev_hash` -> `row_hash`) before execution.
+- **Advisory Injection Guard & Tamper-Evident Audit:** `security/injection_guard.py` taints sessions on suspicious file content (advisory only; policy enforcement never relies on the scanner). Gateway decisions are written to SQLite WAL (`data/jarvis_tasks.db`) with append-only triggers and SHA-256 hash chaining (`prev_hash` -> `row_hash`) before execution.
 
 ### 9.2 Examiner Quickstart
 ```powershell
-cd "C:\Users\Akshay aravind .rv\operation_jarvis"
+# Run from the repository root.
 
 # 1. Pre-flight check
 .\.venv\Scripts\python.exe preflight.py
